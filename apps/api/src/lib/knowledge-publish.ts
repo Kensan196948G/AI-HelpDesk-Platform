@@ -5,7 +5,7 @@
 import type { sql } from '../db.js';
 import { effectiveSymptomTags, symptomTagsMatchContent } from '../domain/knowledge-content.js';
 import { containsDeviceInfo } from '../domain/pii.js';
-import { ApiError, conflict } from '../errors.js';
+import { ApiError } from '../errors.js';
 import { assistEnabled } from '../support-session/propagate.js';
 
 /** 承認の前に、保存済みの本文と keywords に端末情報が無いことを確かめる。 */
