@@ -23,6 +23,7 @@ import {
   lockKnowledge,
   saveKnowledgeSymptomTags,
 } from '../lib/knowledge-publish.js';
+import { assertNotRevisionDraft } from '../lib/knowledge-revisions.js';
 import { listAiUsableRefs } from '../lib/knowledge-search.js';
 import { nextKbNo } from '../lib/numbers.js';
 import { caseSummary, knowledgeDto } from '../lib/serializers.js';
@@ -137,6 +138,9 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
       LEFT JOIN users au ON au.id = k.author_id
       LEFT JOIN users pu ON pu.id = k.approver_id
       WHERE (${status}::text IS NULL OR k.status = ${status})
+        AND NOT EXISTS (
+          SELECT 1 FROM knowledge_revisions r WHERE r.draft_id = k.id AND r.applied_at IS NOT NULL
+        )
       ORDER BY
         CASE k.status WHEN 'pending' THEN 0 WHEN 'draft' THEN 1 WHEN 'rejected' THEN 2 ELSE 3 END,
         k.updated_at DESC
@@ -199,6 +203,8 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
       LEFT JOIN users u ON u.id = k.author_id
       WHERE k.client_ref IS NOT NULL
         AND k.status IN ${sql(statuses)}
+        -- 改訂の下書きは旧画面で扱えない（別の番号で公開されてしまう）。
+        AND NOT EXISTS (SELECT 1 FROM knowledge_revisions r WHERE r.draft_id = k.id)
       ORDER BY k.created_at DESC
       LIMIT 50
     `;
@@ -265,6 +271,7 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
     if (row.status !== 'draft' && row.status !== 'rejected') {
       throw conflict('承認待ち・公開済みのナレッジは編集できません。');
     }
+    await assertNotRevisionDraft(sql, id);
 
     const title = input.title !== undefined ? redactKnowledgeText(input.title) : null;
     const symptom = input.symptom !== undefined ? redactKnowledgeText(input.symptom) : null;
@@ -308,6 +315,7 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
     if (row.status !== 'draft' && row.status !== 'rejected') {
       throw conflict('下書きまたは差戻しのナレッジだけ申請できます。');
     }
+    await assertNotRevisionDraft(sql, id);
 
     await sql.begin(async (tx) => {
       await tx`UPDATE knowledge SET status = 'pending' WHERE id = ${id}`;
@@ -337,6 +345,7 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
     const row = await loadKnowledge(id);
     if (!row) throw notFound('ナレッジが見つかりません。');
     if (row.status !== 'pending') throw conflict('承認待ちのナレッジではありません。');
+    await assertNotRevisionDraft(sql, id);
     if (row.author_id === user.id) {
       throw badRequest('自分の申請を承認することはできません。別の承認者に依頼してください。');
     }
@@ -366,6 +375,7 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
       if (!locked || locked.status !== 'pending') {
         throw conflict('承認待ちのナレッジではありません。');
       }
+      await assertNotRevisionDraft(tx, id);
       const lockedHash = knowledgeContentHash(locked);
       if (input.decision === 'approved') {
         if (lockedHash !== input.contentHash) throw contentChanged();
@@ -591,6 +601,9 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
             detail: { kbNo, clientRef: newClientRef, via: 'ui', actorEmail: email },
           });
         }
+        // 行をロックしてから確かめる（確認の後に改訂対象が指定されないように）。
+        await lockKnowledge(tx, id);
+        await assertNotRevisionDraft(tx, id);
 
         if (!lockContent) {
           // 確認の後に公開された行は書き換えない。

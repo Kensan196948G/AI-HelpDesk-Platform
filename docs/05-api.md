@@ -85,10 +85,10 @@
 |---|---|---|---|
 | GET | `/api/ops/knowledge` | UI 認証 | 下書き（承認者以外は自分の分）と承認済み。下書きは `contentHash` を返す |
 | POST | `/api/ops/knowledge` | ヘルプデスク相当 | 下書きを作成（`status`: `draft`／`pending`、省略は `pending`）。本文は保存前に伏せ字 |
-| PUT | `/api/ops/knowledge/:id` | ヘルプデスク相当・作成者本人 | 保存（`status=draft`）と承認申請（`status=pending`、`status` は必須）。他人 403 / 承認待ち・公開済み 409 |
+| PUT | `/api/ops/knowledge/:id` | ヘルプデスク相当・作成者本人 | 保存（`status=draft`）と承認申請（`status=pending`、`status` は必須）。他人 403 / 承認待ち・公開済み 409。`targetId`（任意、null は新規）で改訂対象を指定（[docs/64](64-kb-approved-provenance.md) §16） |
 | POST | `/api/ops/knowledge/:id/archive` | `approver` | `{ archived }`。true で AI の根拠から除外、false で復元。承認済み以外 409 |
 | POST | `/api/ops/knowledge/:id/return` | `approver`・作成者以外 | 差戻し `{ comment, checklist? }`。理由なし 400 / 承認待ち以外 409 |
-| POST | `/api/ops/knowledge/:id/approve` | `approver`・作成者以外 | `{ contentHash, checklist: {reproducible, noSecrets, noBlame, scopeClear}, comment? }`。チェック不足 400 / 自己承認 403 / 本文変更・承認待ち以外・端末情報 409 |
+| POST | `/api/ops/knowledge/:id/approve` | `approver`・作成者以外 | `{ contentHash, checklist: {reproducible, noSecrets, noBlame, scopeClear}, comment?, targetId? }`。改訂は確認した `targetId` が必須で、対象の同じ番号が新しい版になる。チェック不足 400 / 自己承認 403 / 本文変更・承認待ち以外・端末情報 409 |
 
 条件は旧画面の経路と同じ（[docs/64](64-kb-approved-provenance.md) §14）。
 

@@ -2404,13 +2404,16 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const notOnServer=function(){toast('サーバに保存されていないため操作できません。画面を再読み込みしてください','bad','lock')};
   /* ⑤ 下書き保存・承認申請: 編集内容をサーバへ保存する。失敗したら画面の状態を戻す。 */
   const putDraft=function(d,status){
-   return fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId),{method:'PUT',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords.slice(0,12),category:d.cat,status:status})})
+   /* 改訂対象は画面の KB 番号で選ぶので、サーバの id に直して送る（承認で同じ番号の新しい版になる）。 */
+   const target=d.target?kbById(d.target):null;
+   if(d.target&&!(target&&target.serverId))return Promise.reject(new Error('改訂対象がサーバにありません。画面を再読み込みしてください'));
+   return fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId),{method:'PUT',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords.slice(0,12),category:d.cat,status:status,targetId:target?target.serverId:null})})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok)throw new Error((res.body&&res.body.error&&res.body.error.message)||'');
      /* 画面の本文も、サーバが伏せ字にして保存した内容に合わせる。 */
      const s=res.body.draft;
-     d.title=s.title;d.symptom=s.symptom;d.cause=s.cause;d.steps=s.steps;d.keywords=s.keywords;d.contentHash=s.contentHash;
+     d.title=s.title;d.symptom=s.symptom;d.cause=s.cause;d.steps=s.steps;d.keywords=s.keywords;d.contentHash=s.contentHash;d.target=s.target||'';d.targetServerId=s.targetServerId;
      save();
     });
   };
@@ -2501,7 +2504,7 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    const c=CHECKS.map(function(_,i){const el=$('#ck'+i);return !!(el&&el.checked)});
    if(!isApprover(state.actor)||state.actor===d.applicant||c.indexOf(false)>=0)return __origApprove.call(App,id);
    /* サーバは確認した本文の指紋と 4 項目の確認を必須にする（旧画面の経路と同じ）。 */
-   const body={contentHash:d.contentHash,comment:($('#ap_c')?$('#ap_c').value.trim():''),checklist:{reproducible:c[0],noSecrets:c[1],noBlame:c[2],scopeClear:c[3]}};
+   const body={contentHash:d.contentHash,targetId:d.targetServerId||null,comment:($('#ap_c')?$('#ap_c').value.trim():''),checklist:{reproducible:c[0],noSecrets:c[1],noBlame:c[2],scopeClear:c[3]}};
    fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId)+'/approve',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}}) })
     .then(function(res){

@@ -16,6 +16,12 @@ import {
   lockKnowledge,
   saveKnowledgeSymptomTags,
 } from '../lib/knowledge-publish.js';
+import {
+  applyRevision,
+  assertNotApplied,
+  findRevision,
+  setRevisionTarget,
+} from '../lib/knowledge-revisions.js';
 import { nextKbNo } from '../lib/numbers.js';
 import { ensureAuthorUser, userIdForEmail } from '../lib/users.js';
 
@@ -47,6 +53,8 @@ interface KnowledgeRow {
   category: string | null;
   symptom_tags?: string[] | null;
   archived?: boolean;
+  revision_target_id?: string | null;
+  revision_target_no?: string | null;
   source_case_ref: string | null;
   approved_at: Date | string | null;
   created_at: Date | string;
@@ -65,8 +73,14 @@ const DraftSchema = z.object({
   status: z.enum(['draft', 'pending']).default('pending'),
 });
 
-/** 保存と申請は、どちらかを必ず指定する。 */
-const UpdateSchema = DraftSchema.extend({ status: z.enum(['draft', 'pending']) });
+/**
+ * 保存と申請は、どちらかを必ず指定する。
+ * targetId は改訂対象（省略は変更しない、null は新規ナレッジ）。
+ */
+const UpdateSchema = DraftSchema.extend({
+  status: z.enum(['draft', 'pending']),
+  targetId: z.string().uuid().nullable().optional(),
+});
 
 const ReturnSchema = z.object({
   comment: z.string().trim().min(1).max(2000),
@@ -83,6 +97,8 @@ const ReturnSchema = z.object({
 const ApproveSchema = z.object({
   // 承認者が確認した内容の指紋（一覧が返す contentHash）。
   contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  // 承認者が確認した改訂対象。新規ナレッジは省略か null。
+  targetId: z.string().uuid().nullable().optional(),
   checklist: z.object({
     reproducible: z.literal(true),
     noSecrets: z.literal(true),
@@ -205,7 +221,8 @@ export function toUiDraft(row: KnowledgeRow, reviews: ReviewRow[] = []): Record<
     submittedAt: ms(row.updated_at) ?? Date.now(),
     createdAt: ms(row.created_at) ?? Date.now(),
     ticketId: row.source_case_ref ?? '',
-    target: null,
+    target: row.revision_target_no ?? null,
+    targetServerId: row.revision_target_id ?? null,
     // 承認のときに送り返す。画面で確認した本文と、公開する本文を束ねる。
     contentHash: knowledgeContentHash(row),
     masked: [],
@@ -213,6 +230,19 @@ export function toUiDraft(row: KnowledgeRow, reviews: ReviewRow[] = []): Record<
     aiReview: null,
     history: [],
   };
+}
+
+/** 下書き 1 件を改訂対象つきで読む。 */
+async function loadDraftRow(id: string): Promise<KnowledgeRow | undefined> {
+  const rows = await sql<KnowledgeRow[]>`
+    SELECT k.*, r.target_id AS revision_target_id, t.kb_no AS revision_target_no
+    FROM knowledge k
+    LEFT JOIN knowledge_revisions r ON r.draft_id = k.id
+    LEFT JOIN knowledge t ON t.id = r.target_id
+    WHERE k.id = ${id}
+    LIMIT 1
+  `;
+  return rows[0];
 }
 
 async function isApprover(roles: readonly string[] | undefined): Promise<boolean> {
@@ -224,16 +254,16 @@ export async function loadKnowledgeForUi(
   email: string,
   approver: boolean,
 ): Promise<{ drafts: Record<string, unknown>[]; approved: Record<string, unknown>[] }> {
-  const drafts = approver
-    ? await sql<KnowledgeRow[]>`
-        SELECT * FROM knowledge WHERE status IN ('draft', 'pending', 'rejected')
-        ORDER BY updated_at DESC LIMIT 100
-      `
-    : await sql<KnowledgeRow[]>`
-        SELECT * FROM knowledge
-        WHERE status IN ('draft', 'pending', 'rejected') AND author_email = ${email}
-        ORDER BY updated_at DESC LIMIT 100
-      `;
+  // 反映済みの改訂下書きは記録として残るだけなので、一覧に出さない。
+  const own = approver ? sql`` : sql`AND k.author_email = ${email}`;
+  const drafts = await sql<KnowledgeRow[]>`
+    SELECT k.*, r.target_id AS revision_target_id, t.kb_no AS revision_target_no
+    FROM knowledge k
+    LEFT JOIN knowledge_revisions r ON r.draft_id = k.id
+    LEFT JOIN knowledge t ON t.id = r.target_id
+    WHERE k.status IN ('draft', 'pending', 'rejected') AND r.applied_at IS NULL ${own}
+    ORDER BY k.updated_at DESC LIMIT 100
+  `;
   const approved = await sql<KnowledgeRow[]>`
     SELECT k.*,
            EXISTS (SELECT 1 FROM knowledge_archives a WHERE a.knowledge_id = k.id) AS archived
@@ -373,8 +403,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
         });
         return created.id;
       });
-      const rows = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
-      const row = rows[0];
+      const row = await loadDraftRow(id);
       if (!row) throw notFound('下書きが見つかりません。');
       return { ok: true, draft: toUiDraft(row) };
     },
@@ -406,6 +435,10 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
         if (row.status !== 'draft' && row.status !== 'rejected') {
           throw conflict('承認待ち・公開済みのナレッジは更新できません。');
         }
+        assertNotApplied(await findRevision(tx, id));
+        if (input.targetId !== undefined) {
+          await setRevisionTarget(tx, id, input.targetId, row.status === 'rejected');
+        }
         await tx`
           UPDATE knowledge
           SET title = ${content.title},
@@ -425,8 +458,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           detail: { email },
         });
       });
-      const rows = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
-      const row = rows[0];
+      const row = await loadDraftRow(id);
       if (!row) throw notFound('下書きが見つかりません。');
       const reviews = await loadReviews([id]);
       return { ok: true, draft: toUiDraft(row, reviews.get(id)) };
@@ -506,19 +538,34 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
         }
         const hash = knowledgeContentHash(row);
         if (hash !== input.contentHash) throw contentChanged();
+        const revision = await findRevision(tx, row.id);
+        assertNotApplied(revision);
+        // 画面で確認した後に改訂対象が変わった場合も、確認し直してもらう。
+        if ((input.targetId ?? null) !== (revision?.target_id ?? null)) throw contentChanged();
         assertNoDeviceInfo(row);
         assertSymptomTagsMatch(row);
-        const publishedVersion = Number(row.version) + 1;
-        await tx`
-          UPDATE knowledge
-          SET status = 'approved',
-              author_id = ${authorId},
-              approver_id = ${approverId},
-              approver_email = ${email},
-              approved_at = now(),
-              version = ${publishedVersion}
-          WHERE id = ${row.id}
-        `;
+        // 公開される行。新規は下書きの行、改訂は対象の行（番号は変わらない）。
+        let published = { id: row.id, kbNo: row.kb_no, publishedVersion: Number(row.version) + 1 };
+        if (revision) {
+          published = await applyRevision(tx, row, revision, {
+            authorId,
+            approverId,
+            approverEmail: email,
+          });
+        } else {
+          await tx`
+            UPDATE knowledge
+            SET status = 'approved',
+                author_id = ${authorId},
+                approver_id = ${approverId},
+                approver_email = ${email},
+                approved_at = now(),
+                version = ${published.publishedVersion}
+            WHERE id = ${row.id}
+          `;
+          await saveKnowledgeSymptomTags(tx, row);
+        }
+        const { publishedVersion } = published;
         await tx`
           INSERT INTO knowledge_reviews (
             knowledge_id, reviewer_id, decision, comment, checklist,
@@ -527,7 +574,6 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           VALUES (${row.id}, ${approverId}, 'approved', ${input.comment},
             ${jsonbValue(input.checklist)}, ${hash}, ${row.version}, ${publishedVersion})
         `;
-        await saveKnowledgeSymptomTags(tx, row);
         // ⑦ AI・Skills 反映: カテゴリの Skill を 1 つ進め、反映ログを残す（外部呼び出しなし）。
         const category = row.category ?? 'other';
         const skillName = `helpdesk-${category}`;
@@ -554,29 +600,33 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           INSERT INTO ops_reflect (
             kb_no, kb_version, skill_name, skill_version, index_size, action, actor_email
           ) VALUES (
-            ${row.kb_no}, ${publishedVersion}, ${skillName}, ${`1.${minor}`}, ${indexSize},
-            ${row.version > 1 ? '改訂' : '新規'}, ${email}
+            ${published.kbNo}, ${publishedVersion}, ${skillName}, ${`1.${minor}`}, ${indexSize},
+            ${revision || row.version > 1 ? '改訂' : '新規'}, ${email}
           )
         `;
         await appendAudit(tx, {
           actorId: approverId,
           action: 'ops.knowledge.approve',
           targetType: 'knowledge',
-          targetId: row.kb_no,
+          targetId: published.kbNo,
           detail: {
             email,
+            ...(revision ? { revisionDraft: row.kb_no } : {}),
             author: row.author_email ?? null,
             sharedIdentity: sameHuman(email, row.author_email),
             contentHash: hash,
             publishedVersion,
           },
         });
-        return { skillName, skillVersion: `1.${minor}`, indexSize, category };
+        return { id: published.id, skillName, skillVersion: `1.${minor}`, indexSize, category };
       });
-      const after = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
+      const { id: publishedId, ...reflect } = reflected;
+      const after = await sql<KnowledgeRow[]>`
+        SELECT * FROM knowledge WHERE id = ${publishedId} LIMIT 1
+      `;
       const updated = after[0];
       if (!updated) throw notFound('ナレッジが見つかりません。');
-      return { ok: true, kb: toUiKb(updated), reflect: reflected };
+      return { ok: true, kb: toUiKb(updated), reflect };
     },
   );
 
