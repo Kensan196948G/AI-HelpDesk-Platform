@@ -287,3 +287,10 @@ keywords は本文の検査の対象外で、端末情報をそのまま保存�
 SELECT count(*) FROM knowledge
 WHERE status = 'approved' AND approver_id IS NULL AND approver_email IS NOT NULL;
 ```
+
+## 15. アーカイブ（2026-12-05）
+
+§2 の条件に「`knowledge_archives` に無い」を加えた（`findApprovedKnowledge`・`listAiUsableRefs`・支援セッションの候補）。
+画面の「アーカイブし、AI・Skills から外しました」は、これまでサーバに送られていなかった。
+`knowledge` の行は更新しないので、復元すると承認時の版のまま根拠に戻る。
+**配備には migration 046（表の追加のみ）の適用が必要である**（`deploy-release.sh --migrate`）。
