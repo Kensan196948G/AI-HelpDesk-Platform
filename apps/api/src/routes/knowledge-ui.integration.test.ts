@@ -104,12 +104,7 @@ async function sync(payload: Record<string, unknown>) {
 }
 
 async function cleanup(): Promise<void> {
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM knowledge WHERE client_ref LIKE ${REF_PREFIX}
-  `;
-  for (const row of rows) {
-    await sql`DELETE FROM audit_log WHERE target_type = 'knowledge' AND target_id = ${row.id}`;
-  }
+  // audit_log は追記専用。消すとハッシュ鎖が切れ、監査の試験が実行順で失敗する。
   await sql`DELETE FROM knowledge WHERE client_ref LIKE ${REF_PREFIX}`;
 }
 

@@ -99,11 +99,14 @@ describe('アーカイブと復元', () => {
     expect((await archive(await row('pending'), true)).statusCode).toBe(409);
   });
 
-  it('承認者でない人はアーカイブできない（403）', async () => {
+  it('承認者でない人はアーカイブも復元もできない（403）', async () => {
     const id = await row('approved');
+    expect((await archive(id, true)).statusCode).toBe(200);
     await devRoles(['helpdesk']);
     try {
       expect((await archive(id, true)).statusCode).toBe(403);
+      expect((await archive(id, false)).statusCode).toBe(403);
+      expect((await usable(id)).search).toBe(false);
     } finally {
       await devRoles(['approver', 'helpdesk']);
     }

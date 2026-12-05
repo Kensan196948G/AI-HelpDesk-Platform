@@ -52,7 +52,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await sql`DELETE FROM ops_settings WHERE key = 'ui'`;
-  await sql`DELETE FROM audit_log WHERE target_type = 'ops_settings'`;
   await revokeApprover();
   await app.close();
 });
