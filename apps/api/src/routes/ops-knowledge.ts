@@ -46,6 +46,7 @@ interface KnowledgeRow {
   approver_email: string | null;
   category: string | null;
   symptom_tags?: string[] | null;
+  archived?: boolean;
   source_case_ref: string | null;
   approved_at: Date | string | null;
   created_at: Date | string;
@@ -128,7 +129,7 @@ export function toUiKb(row: KnowledgeRow): Record<string, unknown> {
     steps: stepLines(row.steps),
     keywords: Array.isArray(row.keywords) ? row.keywords : [],
     version: `${row.version}.0`,
-    status: 'active',
+    status: row.archived ? 'archived' : 'active',
     author: row.author_email ?? '-',
     approvedBy: row.approver_email ?? '-',
     approvedAt,
@@ -234,8 +235,10 @@ export async function loadKnowledgeForUi(
         ORDER BY updated_at DESC LIMIT 100
       `;
   const approved = await sql<KnowledgeRow[]>`
-    SELECT * FROM knowledge WHERE status = 'approved'
-    ORDER BY approved_at DESC NULLS LAST, updated_at DESC LIMIT 100
+    SELECT k.*,
+           EXISTS (SELECT 1 FROM knowledge_archives a WHERE a.knowledge_id = k.id) AS archived
+    FROM knowledge k WHERE k.status = 'approved'
+    ORDER BY k.approved_at DESC NULLS LAST, k.updated_at DESC LIMIT 100
   `;
   const reviews = await loadReviews(drafts.map((row) => row.id));
   return {
@@ -574,6 +577,42 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
       const updated = after[0];
       if (!updated) throw notFound('ナレッジが見つかりません。');
       return { ok: true, kb: toUiKb(updated), reflect: reflected };
+    },
+  );
+
+  /** ⑦ アーカイブ（AI の回答対象から除外）と復元。knowledge の行は書き換えない。 */
+  app.post(
+    '/ops/knowledge/:id/archive',
+    { preHandler: authenticateUi, bodyLimit: 1024 },
+    async (request) => {
+      if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
+      const email = request.uiEmail;
+      const actor = await requireApproverActor(email, request.uiRoles);
+      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      const { archived } = z.object({ archived: z.boolean() }).parse(request.body ?? {});
+      const actorId = await ensureAuthorUser(email, actor.name ?? email);
+      await sql.begin(async (tx) => {
+        const row = (await lockKnowledge(tx, id)) as KnowledgeRow | null;
+        if (!row) throw notFound('ナレッジが見つかりません。');
+        if (row.status !== 'approved') throw conflict('承認済みのナレッジではありません。');
+        const changed = archived
+          ? await tx`
+              INSERT INTO knowledge_archives (knowledge_id, archived_by) VALUES (${id}, ${email})
+              ON CONFLICT (knowledge_id) DO NOTHING RETURNING knowledge_id
+            `
+          : await tx`
+              DELETE FROM knowledge_archives WHERE knowledge_id = ${id} RETURNING knowledge_id
+            `;
+        if (changed.length === 0) return;
+        await appendAudit(tx, {
+          actorId,
+          action: archived ? 'ops.knowledge.archive' : 'ops.knowledge.restore',
+          targetType: 'knowledge',
+          targetId: row.kb_no,
+          detail: { email },
+        });
+      });
+      return { ok: true, archived };
     },
   );
 

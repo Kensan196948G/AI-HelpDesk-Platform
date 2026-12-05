@@ -2442,6 +2442,19 @@ try{const __b=window.__OPS_BOOT__;if(__b){
     })
     .catch(function(){toast('差戻しをサーバに保存できませんでした','bad')});
   };
+  /* ⑦ アーカイブ・復元: サーバの AI 根拠から外して（戻して）から画面を更新する。 */
+  const __origArchiveKb=App.archiveKb;
+  App.archiveKb=function(id){
+   const k=kbById(id);
+   if(!k||!k.serverId||!isApprover(state.actor))return __origArchiveKb.call(App,id);
+   fetch('/api/ops/knowledge/'+encodeURIComponent(k.serverId)+'/archive',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({archived:k.status==='active'})})
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
+    .then(function(res){
+     if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'アーカイブを保存できませんでした','bad','lock');return}
+     __origArchiveKb.call(App,id);
+    })
+    .catch(function(){toast('アーカイブをサーバに保存できませんでした','bad')});
+  };
   /* 承認の結果は、画面の連番ではなくサーバが保存した番号と版で表示する。 */
   const __origPublish=publish;
   publish=function(d,approver,comment,checks){

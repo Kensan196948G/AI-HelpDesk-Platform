@@ -71,6 +71,7 @@ export function scoreKnowledge(
  *
  * - status = 'approved' で、承認者と承認時刻が記録されている。
  * - 承認者 ≠ 作成者（職務分離。docs/58 のとおりアカウント単位）。
+ * - アーカイブされていない（knowledge_archives に無い）。
  * - 承認時の版のまま（approved_at より後に行が更新されていない）。承認と version 加算は
  *   同じトランザクションなので、updated_at（トリガ）は approved_at と一致する。
  * - 本文は DB の行から取り、外へ出す前に改めて伏せ字にする（端末情報も除く。既存の行は書き換えない）。
@@ -97,6 +98,7 @@ export async function findApprovedKnowledge(
       AND k.approver_id <> k.author_id
       AND k.version >= 1
       AND k.updated_at <= k.approved_at
+      AND NOT EXISTS (SELECT 1 FROM knowledge_archives a WHERE a.knowledge_id = k.id)
     ORDER BY k.updated_at DESC
     LIMIT 100
   `;
@@ -141,6 +143,7 @@ export async function listAiUsableRefs(
       AND k.approver_id <> k.author_id
       AND k.version >= 1
       AND k.updated_at <= k.approved_at
+      AND NOT EXISTS (SELECT 1 FROM knowledge_archives a WHERE a.knowledge_id = k.id)
   `;
   return {
     count: rows.length,

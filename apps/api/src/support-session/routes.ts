@@ -402,6 +402,7 @@ async function snapshotForProposing(
         AND approver_id <> author_id
         AND version >= 1
         AND updated_at <= approved_at
+        AND NOT EXISTS (SELECT 1 FROM knowledge_archives a WHERE a.knowledge_id = knowledge.id)
       ORDER BY updated_at DESC
       LIMIT 200
     `;

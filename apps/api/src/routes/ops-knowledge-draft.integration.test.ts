@@ -135,6 +135,23 @@ describe('下書き保存と承認申請', () => {
     expect((await listed(draft.serverId))?.status).toBe('draft');
   });
 
+  it('差し戻された自分の下書きは、保存して再申請できる', async () => {
+    const draft = await create({ status: 'pending' });
+    // 自分の申請は自分で差し戻せないため、差戻し後の状態は直接作る。
+    await sql`UPDATE knowledge SET status = 'rejected' WHERE id = ${draft.serverId}`;
+    expect((await listed(draft.serverId))?.status).toBe('returned');
+
+    for (const status of ['draft', 'pending']) {
+      const response = await update(draft.serverId, {
+        title: `${MARK} 差戻し対応`,
+        steps: ['適用範囲を明記した'],
+        status,
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    expect((await listed(draft.serverId))?.status).toBe('review');
+  });
+
   it('公開済みの行は書き換えられない（409）', async () => {
     const draft = await create();
     await sql`UPDATE knowledge SET status = 'approved' WHERE id = ${draft.serverId}`;
