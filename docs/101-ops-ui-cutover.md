@@ -195,6 +195,7 @@ systemctl --user restart ai-helpdesk-prod-api
 | 2026-12-05 18:59 | Staging | `20261205T185953-d5ff27a75f96` | 成功 | PR #220〜#222（#220・#221 は文書、#222 は緊急停止のサーバ側の強制）。新規 migration なし（47）。readiness exit 0（`commit=d5ff27a`）、未認証 401（停止の切り替えを含む）、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。配備の前後で `ops_estop` は停止していない。事前ダンプ `ai_helpdesk_stg-20261205-185953.dump`。本番は `8a76012` のまま |
 | 2026-12-05 19:16 | 本番 | `20261205T191613-d5ff27a75f96` | 成功 | 所有者の承認（選択 1）。PR #220〜#222（#220・#221 は文書、#222 は緊急停止のサーバ側の強制）。新規 migration なし（47）。readiness exit 0（`commit=d5ff27a`）、未認証 401（停止の切り替えを含む）、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。配備の前後で `ops_estop` は停止していない。事前ダンプ `ai_helpdesk_preview-20261205-191603.dump`。戻し先 `20261205T174905-8a76012eac02` |
 | 2026-12-05 20:01 | Staging | `20261205T200120-bdefcecd5a34` | 成功 | PR #223〜#225（#223・#224 は文書、#225 は PC情報の破棄のサーバ反映）。新規 migration なし（47）。readiness exit 0（`commit=bdefcec`）、未認証の削除 401、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_stg-20261205-200120.dump`。戻し先 `20261205T185953-d5ff27a75f96`。本番は `d5ff27a` のまま |
+| 2026-12-05 20:14 | 本番 | `20261205T201454-bdefcecd5a34` | 成功 | 所有者の承認（選択 1）。PR #223〜#225（#223・#224 は文書、#225 は PC情報の破棄のサーバ反映）。新規 migration なし（47）。readiness exit 0（`commit=bdefcec`）、未認証 401（削除を含む）、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`、`ops_estop` は停止していない。事前ダンプ `ai_helpdesk_preview-20261205-201446.dump`。戻し先 `20261205T191613-d5ff27a75f96` |
 
 事後確認（2026-11-11 20:14 JST）:
 
