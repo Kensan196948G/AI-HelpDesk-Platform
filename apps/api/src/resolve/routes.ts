@@ -1318,12 +1318,13 @@ async function loadProposalHistory(sessionId: string): Promise<ProposalHistoryEn
   return rows.map((row) => ({ skillId: row.skill_id, params: jsonObject(row.params) }));
 }
 
-/**
- * 緊急停止中か。運用統合 UI の全体停止（ops_estop）か、旧画面の本人の cowork 状態のどちらか。
- * cowork 状態を読めない場合は false。
- */
+/** 緊急停止中か。運用統合 UI の全体停止（ops_estop）か、旧画面の本人の cowork 状態のどちらか。 */
 async function isEstopOn(email: string): Promise<boolean> {
-  if (await isOpsEstopActive()) return true;
+  return (await isOpsEstopActive()) || (await isCoworkEstopOn(email));
+}
+
+/** 旧画面の本人の緊急停止。cowork 状態を読めない場合は false。 */
+async function isCoworkEstopOn(email: string): Promise<boolean> {
   const rows = await sql<{ data: unknown }[]>`
     SELECT data FROM prototype_states
     WHERE user_email = ${email} AND name = 'cowork'
@@ -2065,7 +2066,10 @@ export async function resolveRoutes(app: FastifyInstance): Promise<void> {
       const { id: stepId } = StepIdParamsSchema.parse(request.params);
       const input = ApproveSchema.parse(request.body);
       if (input.decision === 'Y') assertResolvePathOpen();
-      if (await isEstopOn(email)) {
+      // 全体の停止中でも本人の N は受け付ける。旧画面の本人の停止は従来どおり両方を拒否する。
+      const estopped =
+        input.decision === 'Y' ? await isEstopOn(email) : await isCoworkEstopOn(email);
+      if (estopped) {
         throw new ApiError(409, 'ESTOP_ACTIVE', '緊急停止中です。解除してからやり直してください。');
       }
 

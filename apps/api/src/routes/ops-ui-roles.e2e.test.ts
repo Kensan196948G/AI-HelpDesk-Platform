@@ -165,6 +165,12 @@ describe('P0 ロールマトリクス（UI/Access 経路）', () => {
   });
 
   it('approver は estop を操作でき、requester は 403', async () => {
+    // 他の試験が残した進行中の解決セッションを先に終える。停止で終了させると監査に
+    // この利用者が操作者として残り、後片付けで利用者を削除できなくなる。
+    await sql`
+      UPDATE resolution_sessions SET status = 'stopped'
+      WHERE status IN ('active', 'waiting_execute', 'executing', 'waiting_continue')
+    `;
     const on = await server().inject({
       method: 'POST',
       url: '/api/ops/estop',

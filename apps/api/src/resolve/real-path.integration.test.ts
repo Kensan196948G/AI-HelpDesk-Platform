@@ -951,6 +951,14 @@ describe('緊急停止（運用統合 UI の ops_estop）', () => {
     expect((await poll()).statusCode).toBe(200);
   });
 
+  it('停止中でも本人の N は受け付ける（Y は拒否）', async () => {
+    const started = await startSession();
+    await setOpsEstop(true);
+    expect((await approveY(started)).statusCode).toBe(409);
+    const no = await post(`/api/resolve/steps/${started.step.id}/approve`, { decision: 'N' });
+    expect(no.statusCode, no.body).toBe(200);
+  });
+
   it('停止を有効にすると進行中のセッションを終了し、未配信のコマンドを失効させる', async () => {
     const started = await startSession();
     expect((await approveY(started)).statusCode).toBe(200);
