@@ -50,7 +50,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await sql`UPDATE ops_estop SET active = false, reason = NULL, actor_email = NULL WHERE id = 1`;
-  await sql`DELETE FROM audit_log WHERE target_type = 'ops_estop'`;
   await revokeApprover();
   await app.close();
 });

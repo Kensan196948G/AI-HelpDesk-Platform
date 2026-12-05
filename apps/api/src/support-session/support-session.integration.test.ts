@@ -3586,8 +3586,14 @@ describe('共通支援セッション（Mock: ヘルパー / RSP / 名簿 / PII 
              ${['容量', 'CANARY-KEYWORD']}, 'approved', ${users[0]?.id ?? ''}, ${users[1]?.id ?? ''},
              now()),
             (${`KB-SS-D-${sequence}`}, 'CANARY-DRAFT', 'x', 'x', 'x', ${['容量']}, 'draft',
-             ${users[0]?.id ?? ''}, NULL, NULL)
+             ${users[0]?.id ?? ''}, NULL, NULL),
+            (${`KB-SS-X-${sequence}`}, 'CANARY-ARCHIVED', 'x', 'x', 'x', ${['容量']}, 'approved',
+             ${users[0]?.id ?? ''}, ${users[1]?.id ?? ''}, now())
           RETURNING id, status
+        `;
+        await sql`
+          INSERT INTO knowledge_archives (knowledge_id, archived_by)
+          VALUES (${rows[2]?.id ?? ''}, 'test')
         `;
         try {
           const session = await consultation('容量が不足しています');
@@ -3598,12 +3604,14 @@ describe('共通支援セッション（Mock: ヘルパー / RSP / 名簿 / PII 
           const refs = lastInput().facts.case.knowledgeRefs;
           expect(refs.some((ref: { id: string }) => ref.id === rows[0]?.id)).toBe(true);
           expect(refs.some((ref: { id: string }) => ref.id === rows[1]?.id)).toBe(false);
+          // アーカイブ済みは候補にしない（docs/64 §15）。
+          expect(refs.some((ref: { id: string }) => ref.id === rows[2]?.id)).toBe(false);
           expect(refs.find((ref: { id: string }) => ref.id === rows[0]?.id).tags).toEqual([
             'storage_full',
           ]);
           expect(proposal.reasonCodes).toContain('KNOWLEDGE_REF');
         } finally {
-          await sql`DELETE FROM knowledge WHERE id IN (${rows[0]?.id ?? ''}, ${rows[1]?.id ?? ''})`;
+          await sql`DELETE FROM knowledge WHERE id IN ${sql(rows.map((row) => row.id))}`;
         }
       });
 
