@@ -7,7 +7,7 @@
 
 | 区分 | 状態（2026-12-05） |
 |---|---|
-| 配備した commit | `2854d62`（PR #208 まで） |
+| 配備した commit | `2854d62`（PR #207〜#210 を含む） |
 | 本番 | `2854d62`（release `20261205T145505-2854d627dae3`、migrations 46） |
 | Staging | `2854d62`（release `20261205T145318-2854d627dae3`、migrations 46） |
 | 判定 | CONDITIONAL GO（Access ログイン後の画面は未確認。§3・§4） |
@@ -34,8 +34,8 @@ AI レビュー（pr-verifier）が critical 0・high 0 だった。画面の変
 - 配備: `deploy-release.sh --unit-template … --migrate`。`046_knowledge_archives.sql` を適用。
 - 確認: health `commit=ea62ec0` / `db=ok`、`ops-readiness` 合格、migrations 46、`knowledge_archives` あり、承認済みナレッジ 9 件（配備前と同数）、
   未認証の `GET /api/ops/knowledge` と `POST …/archive` は 401、`NRestarts=0`、healthcheck 成功、配備後ログに level 50 以上・5xx なし。
-- rollback 先: release `20261116T205417-81ee7e662140`（残存）。
-- staging DB の「ops 経路で承認済みだが `approver_id` が無い」行は 0 件。**本番の件数は未確認**。
+- rollback 先（この時点）: release `20261116T205417-81ee7e662140`。同日 14:53 の再配備で世代整理により削除された（§5）。
+- staging DB の「ops 経路で承認済みだが `approver_id` が無い」行は 0 件。本番の件数は後で確認した（§5、0 件）。
 
 ## 3. 確認していないこと
 
@@ -71,7 +71,7 @@ AI レビュー（pr-verifier）が critical 0・high 0 だった。画面の変
 | 緊急停止の解除、検索の例外、画面だけの成功表示、二度押しなど（[docs/100](100-ops-console-migration.md)「保存漏れの総点検」） | #208 / `2854d62` |
 | 祖先ディレクトリの更新で runtime inventory が誤って失敗する | #209 / `abe98e0` |
 | テストが監査ログを削除しないようにし、復元の 403・アーカイブ済み KB の除外・配備の停止分岐の試験を追加 | #210 / `bae7c3a` |
-| 配備の世代整理が `--keep` を守らず、`current` と直前以外を削除していた（今回の配備で本番 1 世代、Staging 1 世代が削除された） | #211 |
+| 配備の世代整理が `--keep` を守らず、`current` と直前以外を削除していた（今回の配備で本番 1 世代、Staging 1 世代が削除された） | #211 / `f733a89` |
 
 問 3（本番の件数確認）: 修正前に ops 経路で承認済みになり `approver_id` が無い行は本番で **0 件**。データの対応は不要。
 
