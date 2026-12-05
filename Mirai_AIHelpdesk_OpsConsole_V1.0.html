@@ -2211,9 +2211,11 @@ try{const __b=window.__OPS_BOOT__;if(__b){
  if(__b.state&&Array.isArray(__b.state.reflect)){state.reflect=__b.state.reflect}
  if(__b.state&&typeof __b.state.estop==='boolean'){state.estop=__b.state.estop}
  window.__OPS_DEVOPS__=__b.devops||null;
+ /* 索引は差し替え前の画面内データで作られているため、サーバの KB で作り直す。 */
+ try{buildIndex()}catch(e){}
  if(__b.state&&Array.isArray(__b.state.remote)){
   window.__OPS_REMOTE_LIVE__=__b.state.remote.map(function(x){
-   return {id:x.caseId||x.id,status:'in_progress',rs:{by:x.userLabel||'-',at:x.startedAt||Date.now(),off:false},pc:{rec:{asset:x.deviceId||'-',host:''}}};
+   return {id:x.caseId||x.id,status:'in_progress',rs:{by:x.userLabel||'-',at:x.startedAt||Date.now(),off:false,log:[]},pc:{rec:{asset:x.deviceId||'-',host:''}}};
   });
  }
  if(__b.state&&__b.state.settings&&typeof __b.state.settings==='object'){state.settings=__b.state.settings;try{applySettings()}catch(e){}}
@@ -2269,7 +2271,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   window.__OPS_ESCALATE__=function(t,reason){
    if(!t||!t.serverId)return;
    fetch('/api/ops/tickets/'+encodeURIComponent(t.serverId),{method:'PATCH',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({status:'escalated',note:String(reason||'').slice(0,200)})})
-    .catch(function(){toast('引継ぎのサーバ反映に失敗しました','bad')});
+    .then(function(r){if(!r.ok)throw new Error('escalate')})
+    .catch(function(){toast('引継ぎをサーバに保存できませんでした。担当者に直接連絡してください','bad')});
   };
   /* ③ 担当開始: サーバで claim してから画面を更新する（P3）。 */
   const __origStartWork=App.startWork;
@@ -2364,12 +2367,18 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const __origEstop=App.estop;
   App.estop=function(){
    const next=!state.estop;
-   if(!state.estop&&!confirm('緊急停止します。相談者PCへのリモート接続をすべて切断し、新しい接続を止めます。よろしいですか？'))return;
+   /* 解除できない担当は、サーバへ送らず原本の案内に任せる（サーバと画面を食い違わせない）。 */
+   if(!next&&!canRelease(state.actor))return __origEstop.call(App);
+   if(next&&!confirm('緊急停止します。相談者PCへのリモート接続をすべて切断し、新しい接続を止めます。よろしいですか？'))return;
    fetch('/api/ops/estop',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({active:next,reason:next?'画面から緊急停止':null})})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'緊急停止を保存できませんでした','bad','lock');return}
-     __origEstop.call(App);
+     /* 原本は状態を反転させる。二度押しの 2 本目の応答で逆に倒さない。 */
+     if(state.estop===next)return;
+     /* 確認は送信前に済んでいる。原本の再確認で取り消すと、サーバだけ停止した状態になる。 */
+     const ask=window.confirm;window.confirm=function(){return true};
+     try{__origEstop.call(App)}finally{window.confirm=ask}
     })
     .catch(function(){toast('緊急停止をサーバに保存できませんでした','bad')});
   };
@@ -2392,6 +2401,7 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    }
    return d;
   };
+  const notOnServer=function(){toast('サーバに保存されていないため操作できません。画面を再読み込みしてください','bad','lock')};
   /* ⑤ 下書き保存・承認申請: 編集内容をサーバへ保存する。失敗したら画面の状態を戻す。 */
   const putDraft=function(d,status){
    return fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId),{method:'PUT',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords.slice(0,12),category:d.cat,status:status})})
@@ -2407,7 +2417,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const __origSaveDraft=App.saveDraft;
   App.saveDraft=function(id){
    const d=drById(id);
-   if(!d||!d.serverId)return __origSaveDraft.call(App,id);
+   if(!d)return __origSaveDraft.call(App,id);
+   if(!d.serverId)return notOnServer();
    readDraftForm(d);
    if(!d.title){toast('タイトルは必須です','bad');return}
    putDraft(d,'draft')
@@ -2417,7 +2428,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const __origSubmitDraft=App.submitDraft;
   App.submitDraft=function(id){
    const d=drById(id);
-   if(!d||!d.serverId)return __origSubmitDraft.call(App,id);
+   if(!d)return __origSubmitDraft.call(App,id);
+   if(!d.serverId)return notOnServer();
    const before={status:d.status,applicant:d.applicant,submittedAt:d.submittedAt};
    __origSubmitDraft.call(App,id);
    if(d.status!=='review')return;
@@ -2430,7 +2442,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const __origReturnDraft=App.returnDraft;
   App.returnDraft=function(id){
    const d=drById(id);
-   if(!d||!d.serverId)return __origReturnDraft.call(App,id);
+   if(!d)return __origReturnDraft.call(App,id);
+   if(!d.serverId)return notOnServer();
    const comment=$('#ap_c')?$('#ap_c').value.trim():'';
    if(!isApprover(state.actor)||state.actor===d.applicant||!comment)return __origReturnDraft.call(App,id);
    const c=CHECKS.map(function(_,i){const el=$('#ck'+i);return !!(el&&el.checked)});
@@ -2446,11 +2459,15 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   const __origArchiveKb=App.archiveKb;
   App.archiveKb=function(id){
    const k=kbById(id);
-   if(!k||!k.serverId||!isApprover(state.actor))return __origArchiveKb.call(App,id);
-   fetch('/api/ops/knowledge/'+encodeURIComponent(k.serverId)+'/archive',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({archived:k.status==='active'})})
+   if(!k||!isApprover(state.actor))return __origArchiveKb.call(App,id);
+   if(!k.serverId)return notOnServer();
+   const arch=k.status==='active';
+   fetch('/api/ops/knowledge/'+encodeURIComponent(k.serverId)+'/archive',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({archived:arch})})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'アーカイブを保存できませんでした','bad','lock');return}
+     /* 原本は状態を反転させる。二度押しの 2 本目の応答で逆に戻さない。 */
+     if((k.status==='archived')===arch)return;
      __origArchiveKb.call(App,id);
     })
     .catch(function(){toast('アーカイブをサーバに保存できませんでした','bad')});
@@ -2465,15 +2482,21 @@ try{const __b=window.__OPS_BOOT__;if(__b){
     info.kb.id=s.id;info.kb.version=s.version;info.kb.serverId=s.serverId;d.kbId=s.id;
     const t=tk(d.ticketId);if(t&&t.kbId===old)t.kbId=s.id;
     if(state.reflect[0]&&state.reflect[0].kbId===old){state.reflect[0].kbId=s.id;state.reflect[0].ver=s.version}
-    save();
+    buildIndex();save();
    }
    return info;
   };
+  /* 画面内データの一括置換はサーバに反映されないため、サーバ接続中は使わせない。 */
+  const serverOnly=function(){toast('サーバに接続しているため使えません。データはサーバに保存されています','bad','lock')};
+  App.reset=serverOnly;
+  App.snapRestore=serverOnly;
+  App.importJSON=function(inp){if(inp)inp.value='';serverOnly()};
   /* ⑥ 承認: サーバの承認（職務分掌つき）を通してから画面を更新する（P3b）。 */
   const __origApprove=App.approve;
   App.approve=function(id){
    const d=drById(id);
-   if(!d||!d.serverId)return __origApprove.call(App,id);
+   if(!d)return __origApprove.call(App,id);
+   if(!d.serverId)return notOnServer();
    /* 画面側の条件を満たさないときは送らず、原本の案内に任せる。 */
    const c=CHECKS.map(function(_,i){const el=$('#ck'+i);return !!(el&&el.checked)});
    if(!isApprover(state.actor)||state.actor===d.applicant||c.indexOf(false)>=0)return __origApprove.call(App,id);

@@ -168,7 +168,8 @@ export async function verifyChain(): Promise<Record<string, unknown>> {
 
 const EstopSchema = z.object({
   active: z.boolean(),
-  reason: z.string().trim().max(500).optional(),
+  // 画面は解除のとき null を送る。
+  reason: z.string().trim().max(500).nullish(),
 });
 
 export async function opsStatusRoutes(app: FastifyInstance): Promise<void> {
