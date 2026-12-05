@@ -10,6 +10,7 @@ const io = vi.hoisted(() => ({
   reads: [],
   writes: [],
   beforeRead: null,
+  beforeOpen: null,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal();
@@ -28,6 +29,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         io.writes.push('open-write');
       }
     }
+    if (io.active && io.beforeOpen) await io.beforeOpen(String(args[0]));
     const handle = await actual.open(...args);
     const originalRead = handle.read.bind(handle);
     handle.read = async (...readArgs) => {
@@ -144,6 +146,7 @@ function resetObservation() {
   io.reads.length = 0;
   io.writes.length = 0;
   io.beforeRead = null;
+  io.beforeOpen = null;
   io.active = true;
 }
 
@@ -215,6 +218,22 @@ afterEach(async () => {
 });
 
 describe('runtime inventory の独立固定契約', () => {
+  it('root の外の祖先に他の処理がファイルを足しても失敗しない', async () => {
+    // owned は root の親。lstat と open の間に中身が増えると mtime が変わる。
+    let added = 0;
+    io.beforeOpen = async (target) => {
+      if (target.endsWith(`/${path.basename(owned)}`)) {
+        added += 1;
+        await fs.writeFile(path.join(owned, `neighbor-${added}`), 'x');
+      }
+    };
+
+    const inventory = await createRuntimeInventory(root);
+
+    expect(added).toBeGreaterThan(0);
+    expect(inventory.rootRelativeEntries).toHaveLength(FIXED_FILES.length);
+  });
+
   it('独立固定リストの ROOT4・bridge11・catalog20・必須dist4を欠落なく対象化する', async () => {
     const inventory = await createRuntimeInventory(root);
     expect(inventory.rootRelativeEntries.map((entry) => entry.path)).toEqual(
