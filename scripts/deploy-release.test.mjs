@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -65,4 +73,72 @@ describe('deploy-release.sh: DATABASE_URL の事前ガード', () => {
       expect(result.stderr).toContain('lacks DATABASE_URL');
     },
   );
+});
+
+describe('deploy-release.sh: 切替前の migration 確認', () => {
+  // 関数の定義だけを取り出し、fail / record_deploy と確認スクリプトを差し替えて実行する。
+  const body = /^verify_migrations\(\) \{\n[\s\S]*?\n\}$/m.exec(readFileSync(script, 'utf8'))?.[0];
+
+  function verify({ checkerExit, isCurrent = false }) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'aihd-deploy-verify-'));
+    dirs.push(dir);
+    const release = path.join(dir, 'release');
+    mkdirSync(path.join(release, 'scripts'), { recursive: true });
+    writeFileSync(
+      path.join(release, 'scripts', 'run-with-env-file.mjs'),
+      `process.exit(${checkerExit ?? 0})`,
+    );
+    if (checkerExit !== null) {
+      writeFileSync(path.join(release, 'scripts', 'check-migrations.mjs'), '');
+    }
+    const harness = [
+      'set -euo pipefail',
+      'fail() { echo "FAIL: $1" >&2; exit 1; }',
+      'note() { echo "$1"; }',
+      'record_deploy() { echo "RECORD $1"; }',
+      body,
+      'verify_migrations',
+      'echo SWITCH',
+    ].join('\n');
+    const result = spawnSync('bash', ['-c', harness], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        RELEASE_DIR: release,
+        PREVIOUS: isCurrent ? release : '',
+        ENV_FILE: path.join(dir, 'env'),
+      },
+    });
+    return { ...result, kept: existsSync(release) };
+  }
+
+  it('関数を取り出せる', () => {
+    expect(body).toBeDefined();
+  });
+
+  it('適用済みなら切替へ進み、release を残す', () => {
+    const result = verify({ checkerExit: 0 });
+    expect(result.stdout).toContain('SWITCH');
+    expect(result.kept).toBe(true);
+  });
+
+  it.each([1, 2])('確認が終了値 %i なら切り替えず、記録して release を消す', (code) => {
+    const result = verify({ checkerExit: code });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('RECORD migration-check-failed');
+    expect(result.stdout).not.toContain('SWITCH');
+    expect(result.kept).toBe(false);
+  });
+
+  it('current が指す release は消さない', () => {
+    const result = verify({ checkerExit: 1, isCurrent: true });
+    expect(result.status).toBe(1);
+    expect(result.kept).toBe(true);
+  });
+
+  it('確認スクリプトの無い古い commit は省略して進む', () => {
+    const result = verify({ checkerExit: null });
+    expect(result.stdout).toContain('skipped');
+    expect(result.stdout).toContain('SWITCH');
+  });
 });

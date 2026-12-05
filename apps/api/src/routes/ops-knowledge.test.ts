@@ -65,9 +65,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await sql`DELETE FROM knowledge WHERE title LIKE ${`${MARK}%`}`;
-  await sql`DELETE FROM audit_log WHERE target_type = 'knowledge' AND target_id IN (
-    SELECT kb_no FROM knowledge WHERE title LIKE ${`${MARK}%`}
-  )`;
   await removeDevRoles();
   await app.close();
 });
