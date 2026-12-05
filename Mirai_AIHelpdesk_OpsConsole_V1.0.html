@@ -2374,6 +2374,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'緊急停止を保存できませんでした','bad','lock');return}
+     /* 原本は状態を反転させる。二度押しの 2 本目の応答で逆に倒さない。 */
+     if(state.estop===next)return;
      /* 確認は送信前に済んでいる。原本の再確認で取り消すと、サーバだけ停止した状態になる。 */
      const ask=window.confirm;window.confirm=function(){return true};
      try{__origEstop.call(App)}finally{window.confirm=ask}

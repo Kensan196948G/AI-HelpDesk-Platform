@@ -99,6 +99,14 @@ describe('緊急停止（サーバ保存）', () => {
       SELECT action FROM audit_log WHERE target_type = 'ops_estop' ORDER BY created_at DESC LIMIT 2
     `;
     expect(rows.map((r) => r.action).sort()).toEqual(['ops.estop.off', 'ops.estop.on']);
+
+    // reason を省略した解除も受け付ける。
+    const omitted = await app.inject({
+      method: 'POST',
+      url: '/api/ops/estop',
+      payload: { active: false },
+    });
+    expect(omitted.statusCode).toBe(200);
   });
 });
 
