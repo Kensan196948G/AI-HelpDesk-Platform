@@ -10,6 +10,7 @@ import {
   buildPrototypeDeviceSnapshot,
 } from '../domain/device.js';
 import { ApiError, badRequest, unauthorized } from '../errors.js';
+import { appendAudit } from '../lib/audit-log.js';
 import {
   inventorySummary,
   loadClientInventory,
@@ -211,6 +212,10 @@ const AgentInputSchema = z.object({
   collectedAt: z.string().datetime().optional(),
 });
 
+const DiscardQuerySchema = z.object({
+  deviceId: z.string().trim().min(1).max(120),
+});
+
 const DeviceQuerySchema = z.object({
   deviceId: z.string().trim().max(120).optional(),
 });
@@ -322,6 +327,35 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true, ...(await snapshotResponse(request.uiEmail, inventory.deviceId)) };
     },
   );
+
+  // 同意の取り消し: 本人の指定ブラウザで取得した 1 行だけを削除する。エージェントの行、
+  // 他の端末、受付済みチケットの pc_info は消さない。0 件でも 200（再実行できる）。
+  app.delete('/device/browser', { preHandler: authenticateUi }, async (request) => {
+    const email = request.uiEmail;
+    if (!email) throw badRequest('UI の認証情報がありません。');
+    const { deviceId } = DiscardQuerySchema.parse(request.query);
+    if (!checkRateLimit(`device-discard:${email}`, 30, 60_000)) {
+      throw new ApiError(429, 'RATE_LIMITED', '操作が多すぎます。少し待ってください。');
+    }
+    const deleted = await sql.begin(async (tx) => {
+      const rows = await tx`
+        DELETE FROM device_inventories
+        WHERE user_email = ${email} AND source = 'browser' AND device_id = ${deviceId}
+        RETURNING device_id
+      `;
+      if (rows.length > 0) {
+        await appendAudit(tx, {
+          actorId: null,
+          action: 'device.browser.discard',
+          targetType: 'device_inventory',
+          targetId: deviceId,
+          detail: { email, deviceId, deleted: rows.length },
+        });
+      }
+      return rows.length;
+    });
+    return { ok: true, deleted };
+  });
 
   // ログイン中ユーザーの最新 PC 情報（ブラウザ + エージェントをマージ）。
   app.get('/device/inventory', { preHandler: authenticateUi }, async (request) => {

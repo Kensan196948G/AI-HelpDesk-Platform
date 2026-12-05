@@ -140,6 +140,7 @@
 | Method | Path | 権限 | 説明 |
 |---|---|---|---|
 | POST | `/api/device/browser` | Access 認証 | ブラウザで取得した実端末情報（OS / 画面 / CPU コア / メモリ推定 / GPU / 回線 / 音声）を保存 |
+| DELETE | `/api/device/browser?deviceId=` | Access 認証 | 同意の取り消し。本人のそのブラウザで取得した 1 行だけを削除し `{ok, deleted}` を返す（0 件でも 200）。エージェントの情報、他の端末、受付済みチケットの端末情報は消さない |
 | GET | `/api/device/inventory` | Access 認証 | `?deviceId=` のブラウザ端末情報（同一端末にリンクされたエージェントのみマージ） |
 | POST | `/api/device/agent` | デバイストークン | 端末エージェントのハードウェア・導入ソフト・セキュリティ情報を取り込み |
 
