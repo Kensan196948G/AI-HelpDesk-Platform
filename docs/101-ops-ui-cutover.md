@@ -193,6 +193,7 @@ systemctl --user restart ai-helpdesk-prod-api
 | 2026-12-05 17:37 | Staging | `20261205T173711-8a76012eac02` | 成功 | PR #216〜#219（遅れて届く引継ぎの対策）。新規 migration なし。health `commit=8a76012` / `db=ok`、readiness exit 0、未認証 401、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。本番は `dbbbc2a` のまま |
 | 2026-12-05 17:49 | 本番 | `20261205T174905-8a76012eac02` | 成功 | 所有者の承認（選択 1）。PR #219（遅れて届く引継ぎの対策。#216〜#218 は文書のみ）。新規 migration なし（47）。health `commit=8a76012` / `db=ok`、readiness exit 0、未認証 401、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-174856.dump`。戻し先 `20261205T164841-dbbbc2a2667f` |
 | 2026-12-05 18:59 | Staging | `20261205T185953-d5ff27a75f96` | 成功 | PR #220〜#222（#220・#221 は文書、#222 は緊急停止のサーバ側の強制）。新規 migration なし（47）。readiness exit 0（`commit=d5ff27a`）、未認証 401（停止の切り替えを含む）、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。配備の前後で `ops_estop` は停止していない。事前ダンプ `ai_helpdesk_stg-20261205-185953.dump`。本番は `8a76012` のまま |
+| 2026-12-05 19:16 | 本番 | `20261205T191613-d5ff27a75f96` | 成功 | 所有者の承認（選択 1）。PR #220〜#222（#220・#221 は文書、#222 は緊急停止のサーバ側の強制）。新規 migration なし（47）。readiness exit 0（`commit=d5ff27a`）、未認証 401（停止の切り替えを含む）、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。配備の前後で `ops_estop` は停止していない。事前ダンプ `ai_helpdesk_preview-20261205-191603.dump`。戻し先 `20261205T174905-8a76012eac02` |
 
 事後確認（2026-11-11 20:14 JST）:
 
