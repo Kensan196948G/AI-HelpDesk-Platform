@@ -2378,12 +2378,69 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   createDraft=function(t){
    const d=__origCreateDraft(t);
    if(t&&t.serverId){
-    fetch('/api/ops/knowledge',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords,category:d.cat,ticketRef:t.id})})
+    fetch('/api/ops/knowledge',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords,category:d.cat,ticketRef:t.id,status:'draft'})})
      .then(function(r){return r.json()})
-     .then(function(res){if(res&&res.draft&&res.draft.serverId){d.serverId=res.draft.serverId;d.id=res.draft.id;d.contentHash=res.draft.contentHash;save()}})
+     .then(function(res){
+      if(!res||!res.draft||!res.draft.serverId){toast('下書きをサーバに保存できませんでした','bad');return}
+      /* 番号がサーバの値に変わるので、表示中の画面も差し替える。 */
+      const old=d.id;d.serverId=res.draft.serverId;d.id=res.draft.id;d.contentHash=res.draft.contentHash;
+      if(t.draftId===old)t.draftId=d.id;
+      if(ui.sel.draft===old){ui.sel.draft=d.id;render()}
+      save();
+     })
      .catch(function(){toast('下書きをサーバに保存できませんでした','bad')});
    }
    return d;
+  };
+  /* ⑤ 下書き保存・承認申請: 編集内容をサーバへ保存する。失敗したら画面の状態を戻す。 */
+  const putDraft=function(d,status){
+   return fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId),{method:'PUT',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords.slice(0,12),category:d.cat,status:status})})
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
+    .then(function(res){
+     if(!res.ok)throw new Error((res.body&&res.body.error&&res.body.error.message)||'');
+     /* 画面の本文も、サーバが伏せ字にして保存した内容に合わせる。 */
+     const s=res.body.draft;
+     d.title=s.title;d.symptom=s.symptom;d.cause=s.cause;d.steps=s.steps;d.keywords=s.keywords;d.contentHash=s.contentHash;
+     save();
+    });
+  };
+  const __origSaveDraft=App.saveDraft;
+  App.saveDraft=function(id){
+   const d=drById(id);
+   if(!d||!d.serverId)return __origSaveDraft.call(App,id);
+   readDraftForm(d);
+   if(!d.title){toast('タイトルは必須です','bad');return}
+   putDraft(d,'draft')
+    .then(function(){d.status='draft';save();render();toast('下書きを保存しました','','save')})
+    .catch(function(e){toast(e.message||'下書きをサーバに保存できませんでした','bad','lock')});
+  };
+  const __origSubmitDraft=App.submitDraft;
+  App.submitDraft=function(id){
+   const d=drById(id);
+   if(!d||!d.serverId)return __origSubmitDraft.call(App,id);
+   const before={status:d.status,applicant:d.applicant,submittedAt:d.submittedAt};
+   __origSubmitDraft.call(App,id);
+   if(d.status!=='review')return;
+   putDraft(d,'pending').then(function(){render()}).catch(function(e){
+    Object.assign(d,before);save();App.go('draft',d.id);
+    toast(e.message||'承認申請をサーバに保存できませんでした','bad','lock');
+   });
+  };
+  /* ⑥ 差戻し: 理由をサーバへ記録してから画面を更新する。 */
+  const __origReturnDraft=App.returnDraft;
+  App.returnDraft=function(id){
+   const d=drById(id);
+   if(!d||!d.serverId)return __origReturnDraft.call(App,id);
+   const comment=$('#ap_c')?$('#ap_c').value.trim():'';
+   if(!isApprover(state.actor)||state.actor===d.applicant||!comment)return __origReturnDraft.call(App,id);
+   const c=CHECKS.map(function(_,i){const el=$('#ck'+i);return !!(el&&el.checked)});
+   fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId)+'/return',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({comment:comment,checklist:{reproducible:c[0],noSecrets:c[1],noBlame:c[2],scopeClear:c[3]}})})
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
+    .then(function(res){
+     if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'差し戻せませんでした','bad','lock');return}
+     __origReturnDraft.call(App,id);
+    })
+    .catch(function(){toast('差戻しをサーバに保存できませんでした','bad')});
   };
   /* 承認の結果は、画面の連番ではなくサーバが保存した番号と版で表示する。 */
   const __origPublish=publish;

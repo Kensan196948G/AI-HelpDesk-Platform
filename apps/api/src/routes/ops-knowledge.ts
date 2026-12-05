@@ -60,6 +60,23 @@ const DraftSchema = z.object({
   keywords: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
   category: z.string().trim().max(40).default('other'),
   ticketRef: z.string().trim().max(60).optional(),
+  // 画面は 'draft' で保存してから承認申請する。省略は従来どおり承認待ち。
+  status: z.enum(['draft', 'pending']).default('pending'),
+});
+
+/** 保存と申請は、どちらかを必ず指定する。 */
+const UpdateSchema = DraftSchema.extend({ status: z.enum(['draft', 'pending']) });
+
+const ReturnSchema = z.object({
+  comment: z.string().trim().min(1).max(2000),
+  checklist: z
+    .object({
+      reproducible: z.boolean(),
+      noSecrets: z.boolean(),
+      noBlame: z.boolean(),
+      scopeClear: z.boolean(),
+    })
+    .optional(),
 });
 
 const ApproveSchema = z.object({
@@ -131,8 +148,48 @@ const DRAFT_STATUS: Record<string, string> = {
   approved: 'approved',
 };
 
+const CHECK_KEYS = ['reproducible', 'noSecrets', 'noBlame', 'scopeClear'] as const;
+
+interface ReviewRow {
+  knowledge_id: string;
+  decision: 'approved' | 'rejected';
+  comment: string | null;
+  checklist: Record<string, boolean> | null;
+  reviewer_email: string | null;
+  created_at: Date | string;
+}
+
+function toUiReview(row: ReviewRow): Record<string, unknown> {
+  return {
+    by: row.reviewer_email ?? '-',
+    at: ms(row.created_at) ?? Date.now(),
+    result: row.decision === 'approved' ? '承認' : '差戻し',
+    comment: row.comment ?? '',
+    checks: CHECK_KEYS.map((key) => row.checklist?.[key] === true),
+  };
+}
+
+async function loadReviews(ids: string[]): Promise<Map<string, ReviewRow[]>> {
+  const map = new Map<string, ReviewRow[]>();
+  if (ids.length === 0) return map;
+  const rows = await sql<ReviewRow[]>`
+    SELECT r.knowledge_id, r.decision, r.comment, r.checklist, u.email AS reviewer_email,
+           r.created_at
+    FROM knowledge_reviews r
+    LEFT JOIN users u ON u.id = r.reviewer_id
+    WHERE r.knowledge_id = ANY(${ids}::uuid[])
+    ORDER BY r.created_at
+  `;
+  for (const row of rows) {
+    const list = map.get(row.knowledge_id) ?? [];
+    list.push(row);
+    map.set(row.knowledge_id, list);
+  }
+  return map;
+}
+
 /** 画面（⑤ 下書き・⑥ 承認）が使う形。 */
-export function toUiDraft(row: KnowledgeRow): Record<string, unknown> {
+export function toUiDraft(row: KnowledgeRow, reviews: ReviewRow[] = []): Record<string, unknown> {
   return {
     id: row.kb_no,
     serverId: row.id,
@@ -145,12 +202,13 @@ export function toUiDraft(row: KnowledgeRow): Record<string, unknown> {
     status: DRAFT_STATUS[row.status] ?? 'draft',
     applicant: row.author_email ?? '-',
     submittedAt: ms(row.updated_at) ?? Date.now(),
+    createdAt: ms(row.created_at) ?? Date.now(),
     ticketId: row.source_case_ref ?? '',
     target: null,
     // 承認のときに送り返す。画面で確認した本文と、公開する本文を束ねる。
     contentHash: knowledgeContentHash(row),
     masked: [],
-    reviews: [],
+    reviews: reviews.map(toUiReview),
     aiReview: null,
     history: [],
   };
@@ -179,7 +237,11 @@ export async function loadKnowledgeForUi(
     SELECT * FROM knowledge WHERE status = 'approved'
     ORDER BY approved_at DESC NULLS LAST, updated_at DESC LIMIT 100
   `;
-  return { drafts: drafts.map(toUiDraft), approved: approved.map(toUiKb) };
+  const reviews = await loadReviews(drafts.map((row) => row.id));
+  return {
+    drafts: drafts.map((row) => toUiDraft(row, reviews.get(row.id))),
+    approved: approved.map(toUiKb),
+  };
 }
 
 /** `/ops` の監査タブ用（直近 50 件）。権限が無ければ空で返す。 */
@@ -272,7 +334,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true, approver, drafts: data.drafts, approved: data.approved };
   });
 
-  /** ⑤ 下書きの作成（解決記録から作る）。承認待ちとして保存する。 */
+  /** ⑤ 下書きの作成（解決記録から作る）。 */
   app.post(
     '/ops/knowledge',
     { preHandler: authenticateUi, bodyLimit: 64 * 1024 },
@@ -292,7 +354,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
             author_id, author_email, category, source_case_ref
           ) VALUES (
             ${kbNo}, ${content.title}, ${content.symptom}, ${content.cause},
-            ${content.steps}, ${content.keywords}, 'pending', 1,
+            ${content.steps}, ${content.keywords}, ${input.status}, 1,
             ${authorId}, ${email}, ${input.category}, ${input.ticketRef ?? null}
           )
           RETURNING id
@@ -312,6 +374,101 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
       const row = rows[0];
       if (!row) throw notFound('下書きが見つかりません。');
       return { ok: true, draft: toUiDraft(row) };
+    },
+  );
+
+  /**
+   * ⑤ 下書きの保存と承認申請。作成者本人だけが書き換えられる
+   * （他人が差し替えて自分で承認すると、職務分掌を抜けられる）。
+   */
+  app.put(
+    '/ops/knowledge/:id',
+    { preHandler: authenticateUi, bodyLimit: 64 * 1024 },
+    async (request) => {
+      if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
+      const email = request.uiEmail;
+      await requireHelpdeskActor(email);
+      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      const input = UpdateSchema.parse(request.body ?? {});
+      const content = redactDraft(input);
+      const userId = await userIdForEmail(email);
+      await sql.begin(async (tx) => {
+        const row = (await lockKnowledge(tx, id)) as KnowledgeRow | null;
+        if (!row) throw notFound('下書きが見つかりません。');
+        const own = row.author_id
+          ? row.author_id === userId
+          : row.author_email?.toLowerCase() === email.toLowerCase();
+        if (!own) throw forbidden('下書きを書き換えられるのは作成者本人だけです。');
+        // 承認待ちは書き換えない（旧画面の経路と同じ）。承認者が見た本文と判定の記録を保つ。
+        if (row.status !== 'draft' && row.status !== 'rejected') {
+          throw conflict('承認待ち・公開済みのナレッジは更新できません。');
+        }
+        await tx`
+          UPDATE knowledge
+          SET title = ${content.title},
+              symptom = ${content.symptom},
+              cause = ${content.cause},
+              steps = ${content.steps},
+              keywords = ${content.keywords},
+              category = ${input.category},
+              status = ${input.status}
+          WHERE id = ${id}
+        `;
+        await appendAudit(tx, {
+          actorId: userId,
+          action: input.status === 'pending' ? 'ops.knowledge.submit' : 'ops.knowledge.save',
+          targetType: 'knowledge',
+          targetId: row.kb_no,
+          detail: { email },
+        });
+      });
+      const rows = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
+      const row = rows[0];
+      if (!row) throw notFound('下書きが見つかりません。');
+      const reviews = await loadReviews([id]);
+      return { ok: true, draft: toUiDraft(row, reviews.get(id)) };
+    },
+  );
+
+  /** ⑥ 差戻し（approver のみ・申請者本人は不可・理由必須）。 */
+  app.post(
+    '/ops/knowledge/:id/return',
+    { preHandler: authenticateUi, bodyLimit: 8 * 1024 },
+    async (request) => {
+      if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
+      const email = request.uiEmail;
+      const actor = await requireApproverActor(email, request.uiRoles);
+      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      const input = ReturnSchema.parse(request.body ?? {});
+      const reviewerId = await ensureAuthorUser(email, actor.name ?? email);
+      await sql.begin(async (tx) => {
+        const row = (await lockKnowledge(tx, id)) as KnowledgeRow | null;
+        if (!row) throw notFound('ナレッジが見つかりません。');
+        if (row.status !== 'pending') throw conflict('承認待ちのナレッジではありません。');
+        if (
+          row.author_id === reviewerId ||
+          row.author_email?.toLowerCase() === email.toLowerCase()
+        ) {
+          throw forbidden('自分が作成した下書きは差し戻せません（職務分掌）。');
+        }
+        await tx`UPDATE knowledge SET status = 'rejected' WHERE id = ${id}`;
+        await tx`
+          INSERT INTO knowledge_reviews (
+            knowledge_id, reviewer_id, decision, comment, checklist,
+            content_hash, reviewed_version
+          )
+          VALUES (${id}, ${reviewerId}, 'rejected', ${input.comment},
+            ${jsonbValue(input.checklist ?? {})}, ${knowledgeContentHash(row)}, ${row.version})
+        `;
+        await appendAudit(tx, {
+          actorId: reviewerId,
+          action: 'ops.knowledge.return',
+          targetType: 'knowledge',
+          targetId: row.kb_no,
+          detail: { email, note: input.comment },
+        });
+      });
+      return { ok: true };
     },
   );
 
