@@ -89,7 +89,8 @@ describe('緊急停止（サーバ保存）', () => {
     const off = await app.inject({
       method: 'POST',
       url: '/api/ops/estop',
-      payload: { active: false },
+      // 画面は解除のとき reason: null を送る。
+      payload: { active: false, reason: null },
     });
     expect(off.statusCode).toBe(200);
     expect((off.json() as { estop: { active: boolean } }).estop.active).toBe(false);
