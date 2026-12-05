@@ -2398,7 +2398,10 @@ try{const __b=window.__OPS_BOOT__;if(__b){
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok)throw new Error((res.body&&res.body.error&&res.body.error.message)||'');
-     d.contentHash=res.body.draft.contentHash;save();
+     /* 画面の本文も、サーバが伏せ字にして保存した内容に合わせる。 */
+     const s=res.body.draft;
+     d.title=s.title;d.symptom=s.symptom;d.cause=s.cause;d.steps=s.steps;d.keywords=s.keywords;d.contentHash=s.contentHash;
+     save();
     });
   };
   const __origSaveDraft=App.saveDraft;
@@ -2407,19 +2410,19 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    if(!d||!d.serverId)return __origSaveDraft.call(App,id);
    readDraftForm(d);
    if(!d.title){toast('タイトルは必須です','bad');return}
-   putDraft(d,d.status==='returned'?'draft':d.status)
-    .then(function(){d.status='draft';__origSaveDraft.call(App,id)})
+   putDraft(d,'draft')
+    .then(function(){d.status='draft';save();render();toast('下書きを保存しました','','save')})
     .catch(function(e){toast(e.message||'下書きをサーバに保存できませんでした','bad','lock')});
   };
   const __origSubmitDraft=App.submitDraft;
   App.submitDraft=function(id){
    const d=drById(id);
    if(!d||!d.serverId)return __origSubmitDraft.call(App,id);
-   const before=d.status;
+   const before={status:d.status,applicant:d.applicant,submittedAt:d.submittedAt};
    __origSubmitDraft.call(App,id);
    if(d.status!=='review')return;
-   putDraft(d,'pending').catch(function(e){
-    d.status=before;save();App.go('draft',d.id);
+   putDraft(d,'pending').then(function(){render()}).catch(function(e){
+    Object.assign(d,before);save();App.go('draft',d.id);
     toast(e.message||'承認申請をサーバに保存できませんでした','bad','lock');
    });
   };

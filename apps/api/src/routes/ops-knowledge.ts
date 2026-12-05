@@ -64,6 +64,9 @@ const DraftSchema = z.object({
   status: z.enum(['draft', 'pending']).default('pending'),
 });
 
+/** 保存と申請は、どちらかを必ず指定する。 */
+const UpdateSchema = DraftSchema.extend({ status: z.enum(['draft', 'pending']) });
+
 const ReturnSchema = z.object({
   comment: z.string().trim().min(1).max(2000),
   checklist: z
@@ -386,7 +389,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
       const email = request.uiEmail;
       await requireHelpdeskActor(email);
       const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-      const input = DraftSchema.parse(request.body ?? {});
+      const input = UpdateSchema.parse(request.body ?? {});
       const content = redactDraft(input);
       const userId = await userIdForEmail(email);
       await sql.begin(async (tx) => {
@@ -396,8 +399,9 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           ? row.author_id === userId
           : row.author_email?.toLowerCase() === email.toLowerCase();
         if (!own) throw forbidden('下書きを書き換えられるのは作成者本人だけです。');
-        if (!['draft', 'pending', 'rejected'].includes(row.status)) {
-          throw conflict('公開済みのナレッジは更新できません。');
+        // 承認待ちは書き換えない（旧画面の経路と同じ）。承認者が見た本文と判定の記録を保つ。
+        if (row.status !== 'draft' && row.status !== 'rejected') {
+          throw conflict('承認待ち・公開済みのナレッジは更新できません。');
         }
         await tx`
           UPDATE knowledge

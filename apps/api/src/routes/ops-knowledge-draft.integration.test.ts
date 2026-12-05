@@ -118,6 +118,23 @@ describe('下書き保存と承認申請', () => {
     expect(response.statusCode).toBe(403);
   });
 
+  it('承認待ちの本文は書き換えられない（409。承認者が見た本文を保つ）', async () => {
+    const draft = await create({ status: 'pending' });
+    const response = await update(draft.serverId, {
+      title: `${MARK} 申請後の差し替え`,
+      steps: ['x'],
+      status: 'pending',
+    });
+    expect(response.statusCode).toBe(409);
+  });
+
+  it('status を省略した保存は受け付けない（400。保存が申請にならないように）', async () => {
+    const draft = await create();
+    const response = await update(draft.serverId, { title: `${MARK} 省略`, steps: ['x'] });
+    expect(response.statusCode).toBe(400);
+    expect((await listed(draft.serverId))?.status).toBe('draft');
+  });
+
   it('公開済みの行は書き換えられない（409）', async () => {
     const draft = await create();
     await sql`UPDATE knowledge SET status = 'approved' WHERE id = ${draft.serverId}`;
