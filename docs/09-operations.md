@@ -79,8 +79,8 @@ scripts/install-backup-timer.sh
 systemctl --user list-timers ai-helpdesk-backup.timer
 ```
 
-> 2026-12-05 の確認では、本番の `ai-helpdesk-backup.timer` は無効だった（直前の自動ダンプは 11-28 以前）。
-> 有効化は未実施。現状は [docs/104](104-ops-knowledge-followup-20261205.md) §4 を参照し、配備前は手動でダンプを取得する。
+> 本番の `ai-helpdesk-backup.timer` は 2026-12-05 の確認で無効だったため、同日に所有者の承認で有効化した（直後の実行は成功。
+> [docs/104](104-ops-knowledge-followup-20261205.md) §8）。止まっていても通知は出ないので、`systemctl --user list-timers` で確認する。
 
 | 項目 | 内容 |
 |---|---|

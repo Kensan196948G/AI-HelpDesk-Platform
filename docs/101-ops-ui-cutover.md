@@ -187,6 +187,7 @@ systemctl --user restart ai-helpdesk-prod-api
 | 2026-12-05 14:53 | Staging | `20261205T145318-2854d627dae3` | 成功 | PR #207〜#210。migrations 46（046 は同日 13:42 の `ea62ec0` で適用済み）。health `commit=2854d62` / `db=ok`、readiness exit 0 |
 | 2026-12-05 14:55 | 本番 | `20261205T145505-2854d627dae3` | 成功 | 所有者の承認。046 を適用（migrations 46）。readiness exit 0、level=50 0・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-145453.dump`。戻し先 `20261116T210454-81ee7e662140`。戻すと旧版は `knowledge_archives` を読まず、アーカイブ済みナレッジが AI の根拠に戻る（[docs/104](104-ops-knowledge-followup-20261205.md) §6） |
 | 2026-12-05 15:39 | Staging | `20261205T153948-d5bd91e39b20` | 成功 | PR #211・#212・#213。047 を適用（migrations 47）。readiness exit 0。本番は `2854d62` のまま |
+| 2026-12-05 15:54 | 本番 | `20261205T155418-d5bd91e39b20` | 成功 | 所有者の承認。047 を適用（migrations 47）。readiness exit 0、未認証 401、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-155417.dump`。戻し先 `20261205T145505-2854d627dae3`（注意点は [docs/104](104-ops-knowledge-followup-20261205.md) §8） |
 
 事後確認（2026-11-11 20:14 JST）:
 

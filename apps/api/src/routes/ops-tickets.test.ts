@@ -44,6 +44,53 @@ describe('受付チケット API', () => {
     expect(body.ticket.status).toBe('ai');
   });
 
+  it('セキュリティ事象の受付は、その時点で引継ぎ済みになり、再読み込み後も区分が残る', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/ops/tickets',
+      payload: {
+        subject: `${MARK} 不審なメールを開いてしまった`,
+        body: '添付ファイルをクリックしました。',
+        category: 'mail',
+        security: true,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const { serverId } = (response.json() as { ticket: { serverId: string } }).ticket;
+    const list = await app.inject({ method: 'GET', url: '/api/ops/tickets' });
+    const saved = (
+      list.json() as {
+        tickets: {
+          serverId: string;
+          status: string;
+          cat: string;
+          sec: string | null;
+          escalatedAt: number | null;
+          aiLog: { role: string; text: string }[];
+        }[];
+      }
+    ).tickets.find((t) => t.serverId === serverId);
+    expect(saved).toMatchObject({ status: 'escalated', cat: 'security', sec: 'high' });
+    expect(saved?.escalatedAt).toBeTruthy();
+    expect(saved?.aiLog.some((m) => m.text.includes('セキュリティ事象を検知'))).toBe(true);
+
+    // 画面は初動手順の表示後に引継ぎを保存する。会話の引継ぎ行は 1 件のまま。
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/ops/tickets/${serverId}`,
+      payload: { status: 'escalated', note: '自動エスカレーション' },
+    });
+    expect(patched.statusCode).toBe(200);
+    const after = await app.inject({ method: 'GET', url: '/api/ops/tickets' });
+    const ticket = (
+      after.json() as {
+        tickets: { serverId: string; escalatedAt: number; aiLog: { text: string }[] }[];
+      }
+    ).tickets.find((t) => t.serverId === serverId);
+    expect(ticket?.escalatedAt).toBe(saved?.escalatedAt);
+    expect(ticket?.aiLog.filter((m) => m.text.includes('人間の担当者へ引継ぎ'))).toHaveLength(1);
+  });
+
   it('一覧に自分の受付が並ぶ', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/ops/tickets' });
     expect(response.statusCode).toBe(200);

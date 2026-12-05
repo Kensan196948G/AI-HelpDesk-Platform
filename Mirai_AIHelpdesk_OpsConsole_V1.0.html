@@ -2227,13 +2227,15 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    const subject=$('#i_sub').value.trim(),body=$('#i_body').value.trim(),req=$('#i_req').value.trim()||'（未記入）';
    if(!subject||!body){toast('件名と内容を入力してください','bad');return}
    const u=$('#i_u').value,im=$('#i_i').value,sec=secCheck(subject+' '+body);
-   const payload={subject:subject,body:body,category:$('#i_cat').value,urgency:u,impact:im,channel:$('#i_ch').value,requester:req,priority:calcPriority(u,im,sec),pc:ui.pcDraft?{br:ui.pcDraft.br||null,ledger:ui.pcDraft.ledger||null,at:ui.pcDraft.at||now()}:undefined};
+   const payload={subject:subject,body:body,category:$('#i_cat').value,urgency:u,impact:im,channel:$('#i_ch').value,requester:req,priority:calcPriority(u,im,sec),pc:ui.pcDraft?{br:ui.pcDraft.br||null,ledger:ui.pcDraft.ledger||null,at:ui.pcDraft.at||now()}:undefined,security:sec?true:undefined};
    fetch('/api/ops/tickets',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)})
     .then(function(r){return r.json()})
     .then(function(d){
      if(!d||!d.ticket){toast('受付を保存できませんでした','bad');return}
      const t=Object.assign({},d.ticket,{sec:sec,aiLog:Array.isArray(d.ticket.aiLog)?d.ticket.aiLog:[],shown:[],candidates:[],extra:[],failedKb:[],history:[]});
      if(ui.pcDraft){t.pc=Object.assign({},ui.pcDraft,{at:now()})}
+     /* サーバは受付の時点で引継ぎ済み。画面は原本の順（初動手順の表示 → 引継ぎ）で進める。 */
+     if(sec){t.status='ai';if(ui.pcDraft)t.pcFind=pcDiagnose(t.pc,subject+' '+body,sec)}
      hist(t,'受付',req);state.tickets.unshift(t);audit('受付',t.id,subject);ui.pcDraft=null;save();
      ui.view='ai';ui.sel.ai=t.id;render();runTriage(t);
     })
@@ -2532,6 +2534,8 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   /* ② AI一次対応: サーバの承認済みナレッジを根拠にした実 AI の回答を使う（P2）。 */
   window.__OPS_AI__=function(t){
    if(!t||!t.serverId)return false;
+   /* セキュリティ事象は AI に送らず、原本の初動手順と強制引継ぎを使う。 */
+   if(t.sec)return false;
    const msgs=[{role:'sys',text:'チケット '+t.id+' を受け付けました（優先度 '+t.priority+'）'}];
    play(t,msgs);
    fetch('/api/ops/tickets/'+encodeURIComponent(t.serverId)+'/ai',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:'{}'})
