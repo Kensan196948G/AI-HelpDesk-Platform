@@ -356,10 +356,13 @@ npm audit --audit-level=high && npm audit --omit=dev --audit-level=high
 # api.conf は EnvironmentFile の形式なので、シェルで読み込まない。
 bash scripts/deploy-release.sh --repo . --ref <40 hex> \
   --root ~/ai-helpdesk-prod --env-file ~/.config/ai-helpdesk/api.conf \
-  --unit ai-helpdesk-prod-api --health-port 18950
+  --unit ai-helpdesk-prod-api --health-port 18950 --migrate
 systemctl --user status ai-helpdesk-prod-api
 curl -sS --noproxy '*' http://127.0.0.1:18950/api/health   # commit が --ref と一致すること
 ```
+
+`--env-file` には `DATABASE_URL` が必要です。未適用の migration が残る場合は、`current` を切り替える前に停止します。
+本番の配備手順は [docs/101](docs/101-ops-ui-cutover.md) §3-2（事前ダンプと unit テンプレートを含む）を参照してください。
 
 旧 `ai-helpdesk-api.service` は切替で退避済み（`not-found`）。戻す場合は [docs/82](docs/82-promotion-runbook-20261106.md) §4-10（`unmask` → `start`）に従います。
 

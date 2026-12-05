@@ -184,6 +184,8 @@ systemctl --user restart ai-helpdesk-prod-api
 | 2026-11-16 20:07 | 本番 | `20261116T200711-ba8d092ce5e6` | 成功 | 所有者の承認（選択 1）。`--migrate` は 45 件 skip。health `commit=ba8d092` / `db=ok`、readiness exit 0、level=50 0・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261116-200702.dump`（283,779 B）。ロールバック先 `20261111T224744-62ee854e1060` は残存 |
 | 2026-11-16 20:54 | Staging | `20261116T205417-81ee7e662140` | 成功 | PR #198（ナビ下部の保存先注記をサーバ保存の実態へ）。`--migrate` は 45 件 skip。health `commit=81ee7e6` / `db=ok`、配備物に新文言あり・旧文言なし。本番は同日 21:05 に同 commit へ配備（次行） |
 | 2026-11-16 21:05 | 本番 | `20261116T210454-81ee7e662140` | 成功 | 所有者の承認（選択 1）。`--migrate` は 45 件 skip。health `commit=81ee7e6` / `db=ok`、readiness exit 0、level=50 0・5xx 0、`NRestarts=0`。配備物に新文言あり・旧文言なし。事前ダンプ `ai_helpdesk_preview-20261116-210446.dump`（285,979 B）。ロールバック先 `20261116T200711-ba8d092ce5e6` は残存 |
+| 2026-12-05 14:53 | Staging | `20261205T145318-2854d627dae3` | 成功 | PR #207〜#210。migrations 46（046 は同日 13:42 の `ea62ec0` で適用済み）。health `commit=2854d62` / `db=ok`、readiness exit 0 |
+| 2026-12-05 14:55 | 本番 | `20261205T145505-2854d627dae3` | 成功 | 所有者の承認。046 を適用（migrations 46）。readiness exit 0、level=50 0・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-145453.dump`。戻し先 `20261116T210454-81ee7e662140`。戻すと旧版は `knowledge_archives` を読まず、アーカイブ済みナレッジが AI の根拠に戻る（[docs/104](104-ops-knowledge-followup-20261205.md) §6） |
 
 事後確認（2026-11-11 20:14 JST）:
 
