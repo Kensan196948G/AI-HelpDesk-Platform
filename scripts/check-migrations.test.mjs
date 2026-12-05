@@ -36,9 +36,12 @@ describe('check-migrations: 配備前の migration 確認', () => {
   });
 
   it('接続できなければ 2 で、接続先を表示しない', () => {
-    const url = 'postgresql://someone:not-a-real-password@127.0.0.1:1/aihd_test_none';
-    const result = run([], { ...process.env, DATABASE_URL: url });
+    // 接続できない宛先に、出力へ漏れないことを確かめる目印を利用者名とパスワードとして付ける。
+    const url = new URL('postgresql://127.0.0.1:1/aihd_test_none');
+    url.username = 'marker-user';
+    url.password = 'marker-value';
+    const result = run([], { ...process.env, DATABASE_URL: url.href });
     expect(result.status).toBe(2);
-    expect(`${result.stdout}${result.stderr}`).not.toContain('not-a-real-password');
+    expect(`${result.stdout}${result.stderr}`).not.toMatch(/marker-(user|value)/);
   });
 });

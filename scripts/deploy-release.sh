@@ -160,9 +160,13 @@ verify_migrations() {
   if node "$RELEASE_DIR/scripts/run-with-env-file.mjs" "$ENV_FILE" -- node "$checker" >&2; then
     return 0
   fi
-  chmod -R u+w -- "$RELEASE_DIR"
-  rm -rf -- "$RELEASE_DIR"
-  fail 'migration check failed; current release is unchanged. rerun with --migrate'
+  # current が指している release は消さない。
+  if [ "$RELEASE_DIR" != "$PREVIOUS" ]; then
+    chmod -R u+w -- "$RELEASE_DIR" || true
+    rm -rf -- "$RELEASE_DIR" || true
+  fi
+  record_deploy 'migration-check-failed'
+  fail 'migration check failed; current release is unchanged. rerun with --migrate if migrations are pending, otherwise check the DB connection'
 }
 
 # ---- 2. 切り替えと health ----
