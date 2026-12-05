@@ -1194,6 +1194,21 @@ describe('同意と毎操作の検証（Mock: RSP）', () => {
     expect((await poll(helper.helperToken)).json().ops).toEqual([]);
   });
 
+  it('緊急停止中は一覧の投入を拒否し、投入済みの操作も配らない。解除すると配る', async () => {
+    const { id, helper } = await activeRequest();
+    expect((await call(ASSIGNEE, 'POST', base(id, '/list'), {})).statusCode).toBe(200);
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      expect((await poll(helper.helperToken)).json().ops).toEqual([]);
+      const listed = await call(ASSIGNEE, 'POST', base(id, '/list'), {});
+      expect(listed.statusCode, listed.body).toBe(409);
+      expect(listed.json().error.code).toBe('ESTOP_ACTIVE');
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+    expect((await poll(helper.helperToken)).json().ops).toHaveLength(1);
+  });
+
   it.each([
     ['ttlMinutes 超過', { ...CONSENT, ttlMinutes: 61 }],
     ['root が enum 外', { ...CONSENT, root: 'C:\\Users' }],

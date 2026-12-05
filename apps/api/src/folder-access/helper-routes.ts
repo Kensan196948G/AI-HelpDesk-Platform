@@ -230,6 +230,7 @@ async function pollTx(
       AND consent_id = ${ctx.consent_id}
       AND status = 'queued'
       AND expires_at > now()
+      AND NOT EXISTS (SELECT 1 FROM ops_estop WHERE id = 1 AND active)
     RETURNING id, request_id, sid, session_id, root, segments, operation, expires_at,
               max_entries, max_bytes, max_seconds
   `;

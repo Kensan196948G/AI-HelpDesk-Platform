@@ -163,6 +163,28 @@ describe('POST /api/remote-support', () => {
     expect(rows[0]?.status).toBe('triggered');
   });
 
+  it('緊急停止中は端末の特定の保存と導入依頼を拒否し、RSP を呼ばない', async () => {
+    config.DEV_AUTH_EMAIL = HELPDESK;
+    fetchMock.mockClear();
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      for (const response of [
+        await post('/api/remote-support/link', {
+          caseId: CASE_ID,
+          hostname: '202010001M',
+          rspDeviceId: RSP_DEVICE,
+        }),
+        await post('/api/remote-support/ensure', { caseId: CASE_ID }),
+      ]) {
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json().error.code).toBe('ESTOP_ACTIVE');
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+  });
+
   it('リンク前に導入依頼すると 409', async () => {
     config.DEV_AUTH_EMAIL = HELPDESK;
     const response = await post('/api/remote-support/ensure', { caseId: CASE_ID });

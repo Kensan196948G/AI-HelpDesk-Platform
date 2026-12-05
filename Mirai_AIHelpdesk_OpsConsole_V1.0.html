@@ -2378,7 +2378,7 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    const next=!state.estop;
    /* 解除できない担当は、サーバへ送らず原本の案内に任せる（サーバと画面を食い違わせない）。 */
    if(!next&&!canRelease(state.actor))return __origEstop.call(App);
-   if(next&&!confirm('緊急停止します。相談者PCへのリモート接続をすべて切断し、新しい接続を止めます。よろしいですか？'))return;
+   if(next&&!confirm('緊急停止します。このシステムでの新しいリモート対応の準備と端末への指示の配信を止め、進行中の解決セッションを終了します。外部の遠隔操作ツールで接続中のものは切断されないため、ツール側で切断してください。よろしいですか？'))return;
    fetch('/api/ops/estop',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({active:next,reason:next?'画面から緊急停止':null})})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){

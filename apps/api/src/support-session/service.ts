@@ -689,6 +689,7 @@ async function deliverQueuedTx(
       AND status = 'queued'
       AND stop_requested_at IS NULL
       AND expires_at > now()
+      AND NOT EXISTS (SELECT 1 FROM ops_estop WHERE id = 1 AND active)
     RETURNING *
   `;
   return rows.map((row) => {

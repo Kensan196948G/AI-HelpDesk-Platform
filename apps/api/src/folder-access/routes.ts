@@ -5,6 +5,7 @@ import { authenticateUi } from '../auth/ui.js';
 import { config } from '../config.js';
 import { sql } from '../db.js';
 import { ApiError, forbidden, notFound } from '../errors.js';
+import { assertNotOpsEstopped } from '../lib/estop.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 import {
@@ -182,6 +183,7 @@ async function assignRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: authenticateUi, bodyLimit: 8 * 1024 },
     async (request) => {
       const email = await requireAssignee(request);
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`folder-access-create:${email}`, 10, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', '操作が多すぎます。少し待ってください。');
       }
@@ -293,6 +295,7 @@ async function assignRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: authenticateUi, bodyLimit: 1024 },
     async (request) => {
       const email = await requireAssignee(request);
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`folder-access-list:${email}`, 20, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', '操作が多すぎます。少し待ってください。');
       }
@@ -532,6 +535,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       }
       const { id } = IdParams.parse(request.params);
       assertRequester(await loadOwnership(id), email);
+      await assertNotOpsEstopped();
       const enrollCode = generateEnrollCode();
       const outcome = await sql.begin(async (tx) => {
         const ctx = await loadContext(tx, id);
@@ -588,6 +592,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       }
       const { id } = IdParams.parse(request.params);
       const { code } = PairBody.parse(request.body);
+      await assertNotOpsEstopped();
       // 失敗回数は commit する必要があるので、トランザクションの外で例外にする。
       const outcome = await sql.begin((tx) => pairTx(tx, id, email, code));
       if (outcome.kind === 'locked') {
@@ -629,6 +634,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       const { id } = IdParams.parse(request.params);
       const body = ConsentBodySchema.parse(request.body);
       assertRequester(await loadOwnership(id), email);
+      await assertNotOpsEstopped();
       const before = await refreshWithProbe(id, email);
       if (before.status !== 'consent_pending') {
         throw new ApiError(409, 'INVALID_STATE', '現在の状態では同意できません。', {

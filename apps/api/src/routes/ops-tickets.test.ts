@@ -318,6 +318,19 @@ describe('③ リモート対応の準備（P12）', () => {
       url: `/api/ops/tickets/${ticket.serverId}`,
       payload: { status: 'escalated', note: '引継ぎ' },
     });
+    // 緊急停止中は準備できない。
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      const stopped = await app.inject({
+        method: 'POST',
+        url: `/api/ops/tickets/${ticket.serverId}/remote-session`,
+      });
+      expect(stopped.statusCode, stopped.body).toBe(409);
+      expect((stopped.json() as { error: { code: string } }).error.code).toBe('ESTOP_ACTIVE');
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+
     const first = await app.inject({
       method: 'POST',
       url: `/api/ops/tickets/${ticket.serverId}/remote-session`,
