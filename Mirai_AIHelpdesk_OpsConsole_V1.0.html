@@ -2380,20 +2380,40 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    if(t&&t.serverId){
     fetch('/api/ops/knowledge',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({title:d.title,symptom:d.symptom,cause:d.cause,steps:d.steps,keywords:d.keywords,category:d.cat,ticketRef:t.id})})
      .then(function(r){return r.json()})
-     .then(function(res){if(res&&res.draft&&res.draft.serverId){d.serverId=res.draft.serverId;d.id=res.draft.id;save()}})
+     .then(function(res){if(res&&res.draft&&res.draft.serverId){d.serverId=res.draft.serverId;d.id=res.draft.id;d.contentHash=res.draft.contentHash;save()}})
      .catch(function(){toast('下書きをサーバに保存できませんでした','bad')});
    }
    return d;
+  };
+  /* 承認の結果は、画面の連番ではなくサーバが保存した番号と版で表示する。 */
+  const __origPublish=publish;
+  publish=function(d,approver,comment,checks){
+   const info=__origPublish(d,approver,comment,checks);
+   const s=d.serverKb;
+   if(s&&s.id){
+    const old=info.kb.id;
+    info.kb.id=s.id;info.kb.version=s.version;info.kb.serverId=s.serverId;d.kbId=s.id;
+    const t=tk(d.ticketId);if(t&&t.kbId===old)t.kbId=s.id;
+    if(state.reflect[0]&&state.reflect[0].kbId===old){state.reflect[0].kbId=s.id;state.reflect[0].ver=s.version}
+    save();
+   }
+   return info;
   };
   /* ⑥ 承認: サーバの承認（職務分掌つき）を通してから画面を更新する（P3b）。 */
   const __origApprove=App.approve;
   App.approve=function(id){
    const d=drById(id);
    if(!d||!d.serverId)return __origApprove.call(App,id);
-   fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId)+'/approve',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:'{}'})
+   /* 画面側の条件を満たさないときは送らず、原本の案内に任せる。 */
+   const c=CHECKS.map(function(_,i){const el=$('#ck'+i);return !!(el&&el.checked)});
+   if(!isApprover(state.actor)||state.actor===d.applicant||c.indexOf(false)>=0)return __origApprove.call(App,id);
+   /* サーバは確認した本文の指紋と 4 項目の確認を必須にする（旧画面の経路と同じ）。 */
+   const body={contentHash:d.contentHash,comment:($('#ap_c')?$('#ap_c').value.trim():''),checklist:{reproducible:c[0],noSecrets:c[1],noBlame:c[2],scopeClear:c[3]}};
+   fetch('/api/ops/knowledge/'+encodeURIComponent(d.serverId)+'/approve',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}}) })
     .then(function(res){
      if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'承認できませんでした','bad','lock');return}
+     d.serverKb=res.body.kb;
      __origApprove.call(App,id);
     })
     .catch(function(){toast('承認をサーバに保存できませんでした','bad')});

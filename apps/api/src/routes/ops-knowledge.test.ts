@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clearUiRoleCache } from '../auth/ui.js';
 import { config } from '../config.js';
 import { sql } from '../db.js';
+import { knowledgeContentHash } from '../domain/knowledge-content.js';
 import { buildServer } from '../server.js';
 
 /**
@@ -35,6 +36,15 @@ async function ensureDevUser(roles: string[]): Promise<void> {
     `;
   }
   clearUiRoleCache();
+}
+
+/** 承認に必要な 4 項目の確認と、確認した本文の指紋（docs/01 Flow C）。 */
+async function approvalOf(id: string): Promise<Record<string, unknown>> {
+  const rows = await sql<any[]>`SELECT * FROM knowledge WHERE id = ${id}`;
+  return {
+    contentHash: knowledgeContentHash(rows[0]),
+    checklist: { reproducible: true, noSecrets: true, noBlame: true, scopeClear: true },
+  };
 }
 
 async function removeDevRoles(): Promise<void> {
@@ -110,6 +120,7 @@ describe('⑥ 承認の権限', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/ops/knowledge/${draft.serverId}/approve`,
+      payload: await approvalOf(draft.serverId),
     });
     expect(response.statusCode).toBe(403);
   });
@@ -125,6 +136,7 @@ describe('⑥ 承認の権限', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/ops/knowledge/${draft.serverId}/approve`,
+      payload: await approvalOf(draft.serverId),
     });
     expect(response.statusCode).toBe(403);
   });
@@ -145,6 +157,7 @@ describe('⑥ 承認の権限', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/ops/knowledge/${row.id}/approve`,
+      payload: await approvalOf(row.id),
     });
     expect(response.statusCode).toBe(200);
     const kb = (response.json() as { kb: { status: string; approvedBy: string } }).kb;
@@ -181,6 +194,7 @@ describe('⑦ AI・Skills 反映', () => {
     const approved = await app.inject({
       method: 'POST',
       url: `/api/ops/knowledge/${row.id}/approve`,
+      payload: await approvalOf(row.id),
     });
     expect(approved.statusCode).toBe(200);
     const reflect = (

@@ -1,17 +1,32 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { requireApproverActor, requireHelpdeskActor } from '../auth/helpdesk-scope.js';
+import { sameHuman } from '../auth/shared-identity.js';
 import { authenticateUi } from '../auth/ui.js';
 import { sql } from '../db.js';
+import { knowledgeContentHash } from '../domain/knowledge-content.js';
+import { redactKnowledgeKeywords, redactKnowledgeText } from '../domain/pii.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { appendAudit } from '../lib/audit-log.js';
+import { jsonbValue } from '../lib/jsonb-value.js';
+import {
+  assertNoDeviceInfo,
+  assertSymptomTagsMatch,
+  contentChanged,
+  lockKnowledge,
+  saveKnowledgeSymptomTags,
+} from '../lib/knowledge-publish.js';
 import { nextKbNo } from '../lib/numbers.js';
+import { ensureAuthorUser, userIdForEmail } from '../lib/users.js';
 
 /**
  * 運用統合 UI の ⑤ ナレッジ下書き・⑥ 承認・⑦ ナレッジDB・監査ログ（docs/100 P3b）。
  *
  * - 既存の `knowledge` テーブルをそのまま使う（AI の根拠検索も同じ表を読む）。
- * - Access の本人はメールで識別する（旧 UI の author_id はそのまま維持し、両方を許容）。
+ * - Access の本人はメールで識別し、`users` の id も author_id / approver_id に記録する。
+ *   AI の根拠（findApprovedKnowledge）は id で職務分離を判定するため、id が無い行は根拠にならない。
  * - 承認は **approver ロール** かつ **申請者本人以外**（職務分掌）。サーバが正本。
+ * - 公開の条件は旧画面の経路と同じ（4 項目の確認、確認した本文の指紋、端末情報の検査）。
  */
 
 type KbStatus = 'draft' | 'pending' | 'approved' | 'rejected';
@@ -26,9 +41,11 @@ interface KnowledgeRow {
   keywords: string[] | null;
   status: KbStatus;
   version: number;
+  author_id: string | null;
   author_email: string | null;
   approver_email: string | null;
   category: string | null;
+  symptom_tags?: string[] | null;
   source_case_ref: string | null;
   approved_at: Date | string | null;
   created_at: Date | string;
@@ -45,10 +62,33 @@ const DraftSchema = z.object({
   ticketRef: z.string().trim().max(60).optional(),
 });
 
+const ApproveSchema = z.object({
+  // 承認者が確認した内容の指紋（一覧が返す contentHash）。
+  contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  checklist: z.object({
+    reproducible: z.literal(true),
+    noSecrets: z.literal(true),
+    noBlame: z.literal(true),
+    scopeClear: z.literal(true),
+  }),
+  comment: z.string().trim().max(2000).default(''),
+});
+
 function ms(value: Date | string | null): number | null {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.getTime();
+}
+
+/** 保存前の伏せ字（AGENTS.md §6）。旧画面の経路（ui-sync）と同じ関数を使う。 */
+function redactDraft(input: z.infer<typeof DraftSchema>) {
+  return {
+    title: redactKnowledgeText(input.title).text,
+    symptom: redactKnowledgeText(input.symptom).text,
+    cause: redactKnowledgeText(input.cause).text,
+    steps: redactKnowledgeText(input.steps.join('\n')).text,
+    keywords: redactKnowledgeKeywords(input.keywords),
+  };
 }
 
 function stepLines(steps: string): string[] {
@@ -107,6 +147,8 @@ export function toUiDraft(row: KnowledgeRow): Record<string, unknown> {
     submittedAt: ms(row.updated_at) ?? Date.now(),
     ticketId: row.source_case_ref ?? '',
     target: null,
+    // 承認のときに送り返す。画面で確認した本文と、公開する本文を束ねる。
+    contentHash: knowledgeContentHash(row),
     masked: [],
     reviews: [],
     aiReview: null,
@@ -237,7 +279,11 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
       const email = request.uiEmail;
+      // 下書きを作れるのはヘルプデスク相当だけ（docs/01 §4）。
+      const actor = await requireHelpdeskActor(email);
       const input = DraftSchema.parse(request.body ?? {});
+      const content = redactDraft(input);
+      const authorId = await ensureAuthorUser(email, actor.name ?? email);
       const id = await sql.begin(async (tx) => {
         const kbNo = await nextKbNo(tx);
         const rows = (await tx`
@@ -245,16 +291,16 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
             kb_no, title, symptom, cause, steps, keywords, status, version,
             author_id, author_email, category, source_case_ref
           ) VALUES (
-            ${kbNo}, ${input.title}, ${input.symptom}, ${input.cause},
-            ${input.steps.join('\n')}, ${input.keywords}, 'pending', 1,
-            NULL, ${email}, ${input.category}, ${input.ticketRef ?? null}
+            ${kbNo}, ${content.title}, ${content.symptom}, ${content.cause},
+            ${content.steps}, ${content.keywords}, 'pending', 1,
+            ${authorId}, ${email}, ${input.category}, ${input.ticketRef ?? null}
           )
           RETURNING id
         `) as unknown as { id: string }[];
         const created = rows[0];
         if (!created) throw new Error('knowledge insert failed');
         await appendAudit(tx, {
-          actorId: null,
+          actorId: authorId,
           action: 'ops.knowledge.draft',
           targetType: 'knowledge',
           targetId: kbNo,
@@ -276,28 +322,52 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
       const email = request.uiEmail;
-      if (!(await isApprover(request.uiRoles))) {
-        throw forbidden('この操作は承認者のみ実行できます。');
-      }
+      const actor = await requireApproverActor(email, request.uiRoles);
       const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-      const rows = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
-      const row = rows[0];
-      if (!row) throw notFound('ナレッジが見つかりません。');
-      if (row.status !== 'pending' && row.status !== 'draft') {
-        throw conflict('承認待ちのナレッジではありません。');
-      }
-      if (row.author_email && row.author_email === email) {
-        throw forbidden('自分が作成した下書きは承認できません（職務分掌）。');
-      }
+      const input = ApproveSchema.parse(request.body ?? {});
+      const approverId = await ensureAuthorUser(email, actor.name ?? email);
       const reflected = await sql.begin(async (tx) => {
+        // 判定はロックを取った後の行で行う。
+        const row = (await lockKnowledge(tx, id)) as KnowledgeRow | null;
+        if (!row) throw notFound('ナレッジが見つかりません。');
+        if (row.status !== 'pending') throw conflict('承認待ちのナレッジではありません。');
+        // 修正前の ops の下書きは author_id が無いので、記録済みのメールから解決する。
+        const authorId =
+          row.author_id ??
+          (row.author_email
+            ? ((await userIdForEmail(row.author_email)) ??
+              (await ensureAuthorUser(row.author_email, row.author_email)))
+            : null);
+        if (!authorId) {
+          throw conflict('作成者を確認できないため承認できません。起票し直してください。');
+        }
+        if (authorId === approverId || row.author_email?.toLowerCase() === email.toLowerCase()) {
+          throw forbidden('自分が作成した下書きは承認できません（職務分掌）。');
+        }
+        const hash = knowledgeContentHash(row);
+        if (hash !== input.contentHash) throw contentChanged();
+        assertNoDeviceInfo(row);
+        assertSymptomTagsMatch(row);
+        const publishedVersion = Number(row.version) + 1;
         await tx`
           UPDATE knowledge
           SET status = 'approved',
+              author_id = ${authorId},
+              approver_id = ${approverId},
               approver_email = ${email},
               approved_at = now(),
-              updated_at = now()
+              version = ${publishedVersion}
           WHERE id = ${row.id}
         `;
+        await tx`
+          INSERT INTO knowledge_reviews (
+            knowledge_id, reviewer_id, decision, comment, checklist,
+            content_hash, reviewed_version, published_version
+          )
+          VALUES (${row.id}, ${approverId}, 'approved', ${input.comment},
+            ${jsonbValue(input.checklist)}, ${hash}, ${row.version}, ${publishedVersion})
+        `;
+        await saveKnowledgeSymptomTags(tx, row);
         // ⑦ AI・Skills 反映: カテゴリの Skill を 1 つ進め、反映ログを残す（外部呼び出しなし）。
         const category = row.category ?? 'other';
         const skillName = `helpdesk-${category}`;
@@ -324,20 +394,26 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           INSERT INTO ops_reflect (
             kb_no, kb_version, skill_name, skill_version, index_size, action, actor_email
           ) VALUES (
-            ${row.kb_no}, ${row.version}, ${skillName}, ${`1.${minor}`}, ${indexSize},
+            ${row.kb_no}, ${publishedVersion}, ${skillName}, ${`1.${minor}`}, ${indexSize},
             ${row.version > 1 ? '改訂' : '新規'}, ${email}
           )
         `;
         await appendAudit(tx, {
-          actorId: null,
+          actorId: approverId,
           action: 'ops.knowledge.approve',
           targetType: 'knowledge',
           targetId: row.kb_no,
-          detail: { email, author: row.author_email ?? null },
+          detail: {
+            email,
+            author: row.author_email ?? null,
+            sharedIdentity: sameHuman(email, row.author_email),
+            contentHash: hash,
+            publishedVersion,
+          },
         });
         return { skillName, skillVersion: `1.${minor}`, indexSize, category };
       });
-      const after = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${row.id} LIMIT 1`;
+      const after = await sql<KnowledgeRow[]>`SELECT * FROM knowledge WHERE id = ${id} LIMIT 1`;
       const updated = after[0];
       if (!updated) throw notFound('ナレッジが見つかりません。');
       return { ok: true, kb: toUiKb(updated), reflect: reflected };
