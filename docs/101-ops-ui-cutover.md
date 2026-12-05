@@ -190,6 +190,7 @@ systemctl --user restart ai-helpdesk-prod-api
 | 2026-12-05 15:54 | 本番 | `20261205T155418-d5bd91e39b20` | 成功 | 所有者の承認。047 を適用（migrations 47）。readiness exit 0、未認証 401、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-155417.dump`。戻し先 `20261205T145505-2854d627dae3`（注意点は [docs/104](104-ops-knowledge-followup-20261205.md) §8） |
 | 2026-12-05 16:28 | Staging | `20261205T162828-dbbbc2a2667f` | 成功 | PR #214・#215（セキュリティ事象の受付）。新規 migration なし。health `commit=dbbbc2a` / `db=ok`、readiness exit 0、未認証 401、公開 URL 302、`NRestarts=0`。本番は `d5bd91e` のまま |
 | 2026-12-05 16:48 | 本番 | `20261205T164841-dbbbc2a2667f` | 成功 | 所有者の承認（選択 1）。PR #214・#215。新規 migration なし（47）。health `commit=dbbbc2a` / `db=ok`、readiness exit 0、未認証 401、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。事前ダンプ `ai_helpdesk_preview-20261205-164835.dump`。戻し先 `20261205T155418-d5bd91e39b20` |
+| 2026-12-05 17:37 | Staging | `20261205T173711-8a76012eac02` | 成功 | PR #216〜#219（遅れて届く引継ぎの対策）。新規 migration なし。health `commit=8a76012` / `db=ok`、readiness exit 0、未認証 401、公開 URL 302、level 50 以上・5xx 0、`NRestarts=0`。本番は `dbbbc2a` のまま |
 
 事後確認（2026-11-11 20:14 JST）:
 
