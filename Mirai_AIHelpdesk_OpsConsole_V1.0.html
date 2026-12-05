@@ -2461,10 +2461,13 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    const k=kbById(id);
    if(!k||!isApprover(state.actor))return __origArchiveKb.call(App,id);
    if(!k.serverId)return notOnServer();
-   fetch('/api/ops/knowledge/'+encodeURIComponent(k.serverId)+'/archive',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({archived:k.status==='active'})})
+   const arch=k.status==='active';
+   fetch('/api/ops/knowledge/'+encodeURIComponent(k.serverId)+'/archive',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({archived:arch})})
     .then(function(r){return r.json().then(function(j){return {ok:r.ok,body:j}})})
     .then(function(res){
      if(!res.ok){toast((res.body&&res.body.error&&res.body.error.message)||'アーカイブを保存できませんでした','bad','lock');return}
+     /* 原本は状態を反転させる。二度押しの 2 本目の応答で逆に戻さない。 */
+     if((k.status==='archived')===arch)return;
      __origArchiveKb.call(App,id);
     })
     .catch(function(){toast('アーカイブをサーバに保存できませんでした','bad')});
