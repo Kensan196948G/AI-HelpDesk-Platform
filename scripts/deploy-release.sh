@@ -223,7 +223,7 @@ record_deploy() {
 prune_releases() {
   local keep_paths
   keep_paths=$(find "$ROOT/releases" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*' -printf '%T@ %p\n' \
-    | sort -rn | head -n "$KEEP" | cut -d' ' -f2-)
+    | sort -rn | head -n "$KEEP" | cut -d' ' -f2- | tr '\n' ' ')
   find "$ROOT/releases" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*' -print0 \
     | while IFS= read -r -d '' dir; do
         case " $keep_paths " in

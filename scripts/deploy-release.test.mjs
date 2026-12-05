@@ -4,8 +4,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,5 +143,43 @@ describe('deploy-release.sh: 切替前の migration 確認', () => {
     const result = verify({ checkerExit: null });
     expect(result.stdout).toContain('skipped');
     expect(result.stdout).toContain('SWITCH');
+  });
+});
+
+describe('deploy-release.sh: 古い release の世代整理', () => {
+  const body = readFileSync(script, 'utf8').match(/^prune_releases\(\) \{\n[\s\S]*?^\}$/m)?.[0];
+
+  function prune(keep) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'aihd-deploy-prune-'));
+    dirs.push(dir);
+    const releases = path.join(dir, 'releases');
+    const names = ['1-oldest', '2-older', '3-previous', '4-current'];
+    for (const [i, name] of names.entries()) {
+      mkdirSync(path.join(releases, name), { recursive: true });
+      const at = new Date(Date.UTC(2026, 0, i + 1));
+      utimesSync(path.join(releases, name), at, at);
+    }
+    symlinkSync(path.join(releases, '4-current'), path.join(dir, 'current'));
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `set -euo pipefail\nnote() { :; }\nROOT=$1 KEEP=$2 PREVIOUS=$3\n${body}\nprune_releases`,
+        'bash',
+        dir,
+        String(keep),
+        path.join(releases, '3-previous'),
+      ],
+      { encoding: 'utf8', timeout: 15_000 },
+    );
+    return { status: result.status, left: readdirSync(releases).sort() };
+  }
+
+  it('--keep の世代数だけ新しい release を残す', () => {
+    expect(prune(3)).toEqual({ status: 0, left: ['2-older', '3-previous', '4-current'] });
+  });
+
+  it('--keep 1 でも current と直前の release は残す', () => {
+    expect(prune(1)).toEqual({ status: 0, left: ['3-previous', '4-current'] });
   });
 });
