@@ -45,7 +45,7 @@ function run(flag, envFile, releaseRoot) {
       'test-unit',
       '--health-port',
       '19999',
-      flag,
+      ...(flag ? [flag] : []),
     ],
     { cwd: root, encoding: 'utf8', timeout: 15_000 },
   );
@@ -55,9 +55,9 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-describe('deploy-release.sh: --migrate/--seed の DATABASE_URL 事前ガード', () => {
-  it.each(['--migrate', '--seed'])(
-    '%s は DATABASE_URL のない env file を build 前に拒否する',
+describe('deploy-release.sh: DATABASE_URL の事前ガード', () => {
+  it.each(['--migrate', '--seed', ''])(
+    '"%s" は DATABASE_URL のない env file を build 前に拒否する',
     (flag) => {
       const { envFile, releaseRoot } = prepare('SESSION_SECRET=test-only\n');
       const result = run(flag, envFile, releaseRoot);

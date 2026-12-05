@@ -182,6 +182,13 @@ function directoryContext(scopeRoot) {
   const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const dirFlags = fileFlags | constants.O_DIRECTORY;
 
+  // root 外の祖先は同一性だけ確認し、他プロセスの /tmp 等の追加削除で誤失敗しない。
+  function comparedFields(absolute) {
+    return absolute === scopeRoot || absolute.startsWith(`${scopeRoot}/`)
+      ? STAT_FIELDS
+      : ['dev', 'ino', 'mode'];
+  }
+
   async function pin(absolute) {
     if (directories.has(absolute)) return directories.get(absolute);
     if (directories.size >= MAX_DIRECTORIES) fail('LIMIT_EXCEEDED');
@@ -192,7 +199,9 @@ function directoryContext(scopeRoot) {
     const handle = await fs.open(anchored, dirFlags);
     try {
       const after = await handle.stat({ bigint: true });
-      if (!after.isDirectory() || !sameStat(before, after)) fail('CHANGED');
+      if (!after.isDirectory() || !comparedFields(absolute).every((f) => before[f] === after[f])) {
+        fail('CHANGED');
+      }
       const record = { absolute, handle, stat: after };
       directories.set(absolute, record);
       return record;
@@ -206,13 +215,8 @@ function directoryContext(scopeRoot) {
     for (const record of directories.values()) {
       const opened = await record.handle.stat({ bigint: true });
       const named = await fs.lstat(record.absolute, { bigint: true });
-      // root 外の祖先は同一性だけ確認し、他プロセスの /tmp 等の追加削除で誤失敗しない。
-      const fields =
-        record.absolute === scopeRoot || record.absolute.startsWith(`${scopeRoot}/`)
-          ? STAT_FIELDS
-          : ['dev', 'ino', 'mode'];
       if (
-        !fields.every(
+        !comparedFields(record.absolute).every(
           (field) => record.stat[field] === opened[field] && record.stat[field] === named[field],
         )
       ) {
