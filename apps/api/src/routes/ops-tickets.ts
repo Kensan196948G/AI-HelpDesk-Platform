@@ -30,6 +30,8 @@ const CreateSchema = z.object({
   priority: z.string().trim().max(8).optional(),
   // 受付時にブラウザから取得した PC 基本情報（同意済みの範囲だけ）。
   pc: z.record(z.string(), z.unknown()).optional(),
+  // 画面がセキュリティ事象の語を検知した受付。AI で解決させず、受付の時点で引き継ぐ。
+  security: z.boolean().optional(),
 });
 
 const AskSchema = z.object({
@@ -254,18 +256,21 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
       if (!request.uiEmail) throw badRequest('UI の認証情報がありません。');
       const input = CreateSchema.parse(request.body ?? {});
       const email = request.uiEmail;
-      const category = input.category ?? 'other';
+      const security = input.security === true;
+      const category = security ? 'security' : (input.category ?? 'other');
       const id = await sql.begin(async (tx) => {
         const rows = (await tx`
           INSERT INTO ops_tickets (
             tkt_no, requester_email, requester_label, channel, category,
-            subject, body, urgency, impact, priority, pc_info
+            subject, body, urgency, impact, priority, pc_info, signal, status, escalated_at
           ) VALUES (
             'OPS-' || lpad(nextval('ops_ticket_seq')::text, 4, '0'),
             ${email}, ${input.requester ?? null}, ${input.channel ?? null},
             ${category}, ${input.subject}, ${input.body}, ${input.urgency ?? '中'},
             ${input.impact ?? null}, ${input.priority ?? null},
-            ${input.pc ? jsonbValue(input.pc) : null}
+            ${input.pc ? jsonbValue(input.pc) : null},
+            ${security ? 'red' : null}, ${security ? 'escalated' : 'ai'},
+            ${security ? sql`now()` : null}
           )
           RETURNING id, tkt_no
         `) as unknown as { id: string; tkt_no: string }[];
@@ -280,10 +285,19 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
             email,
             category,
             subject: input.subject.slice(0, 120),
+            ...(security ? { security: true } : {}),
           },
         });
         await appendMessage(tx, created.id, 'sys', `チケット ${created.tkt_no} を受け付けました`);
         await appendMessage(tx, created.id, 'user', `${input.subject}\n${input.body}`);
+        if (security) {
+          await appendMessage(
+            tx,
+            created.id,
+            'sys',
+            '人間の担当者へ引継ぎ（セキュリティ事象を検知）',
+          );
+        }
         return created.id;
       });
       const row = await loadRow(id);
@@ -566,7 +580,9 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
           targetId: row.tkt_no,
           detail: { email, from: row.status, to: body.status, note: body.note ?? null },
         });
-        if (body.status === 'escalated') {
+        // セキュリティ事象は受付で引継ぎを記録済みなので、画面の強制引継ぎで同じ行を重ねない。
+        const recordedAtIntake = row.status === 'escalated' && row.category === 'security';
+        if (body.status === 'escalated' && !recordedAtIntake) {
           await appendMessage(
             tx,
             row.id,

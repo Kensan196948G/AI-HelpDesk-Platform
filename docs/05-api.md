@@ -90,6 +90,10 @@
 | POST | `/api/ops/knowledge/:id/return` | `approver`・作成者以外 | 差戻し `{ comment, checklist? }`。理由なし 400 / 承認待ち以外 409 |
 | POST | `/api/ops/knowledge/:id/approve` | `approver`・作成者以外 | `{ contentHash, checklist: {reproducible, noSecrets, noBlame, scopeClear}, comment?, targetId? }`。改訂は確認した `targetId` が必須で、対象の同じ番号が新しい版になる。チェック不足 400 / 自己承認 403 / 本文変更・承認待ち以外・端末情報 409 |
 
+#### 運用統合 UI の受付（セキュリティ事象）
+
+受付 `POST /api/ops/tickets` は任意の `security`（真偽値）を受け付ける。true のときサーバは分類を `security`、信号を赤、状態を引継ぎ済み（`escalatedAt` を記録）にし、引継ぎの記録を会話へ残す（その後の `PATCH` による引継ぎは会話の行を重ねない）。サーバは語の判定をせず、画面の申告に従う。この受付では画面は AI を呼ばない。
+
 条件は旧画面の経路と同じ（[docs/64](64-kb-approved-provenance.md) §14）。
 
 ## 5. 監査
