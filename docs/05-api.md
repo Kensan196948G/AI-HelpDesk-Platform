@@ -79,6 +79,16 @@
 - 承認すると `knowledge.status=approved`、案件は `completed` / step 7、チケットは `closed`。
 - 承認済みナレッジは次の相談の AI 根拠として検索される。
 
+### 4-x. 運用統合 UI のナレッジ（`/api/ops/knowledge`）
+
+| メソッド | パス | 権限 | 内容 |
+|---|---|---|---|
+| GET | `/api/ops/knowledge` | UI 認証 | 下書き（承認者以外は自分の分）と承認済み。下書きは `contentHash` を返す |
+| POST | `/api/ops/knowledge` | ヘルプデスク相当 | 下書きを承認待ちで作成。本文は保存前に伏せ字 |
+| POST | `/api/ops/knowledge/:id/approve` | `approver`・作成者以外 | `{ contentHash, checklist: {reproducible, noSecrets, noBlame, scopeClear}, comment? }`。チェック不足 400 / 自己承認 403 / 本文変更・承認待ち以外・端末情報 409 |
+
+条件は旧画面の経路と同じ（[docs/64](64-kb-approved-provenance.md) §14）。
+
 ## 5. 監査
 
 | Method | Path | 権限 | 説明 |

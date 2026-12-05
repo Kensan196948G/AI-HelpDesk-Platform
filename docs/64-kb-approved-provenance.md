@@ -258,3 +258,32 @@ keywords は本文の検査の対象外で、端末情報をそのまま保存�
 
 選択肢 A と C を選んだ。**初期登録の KB と同一人物の別アカウントが承認した KB を、出所を表示したまま AI の根拠に使い続ける。** 判定の条件は変えない。別人物が画面で承認できるようになったら見直す。
 
+
+## 14. 運用統合 UI の経路を同じ条件に合わせる（2026-12-05）
+
+`/api/ops/knowledge`（本番の `/` が使う経路）は `author_email` / `approver_email` だけを書き、
+`author_id` / `approver_id` を記録していなかった。§2 の条件は id で判定するため、**新 UI で承認した
+ナレッジは AI の根拠に一度も使われなかった**。同じ経路は次も欠いていた。
+
+| 欠けていた条件 | 結果 |
+|---|---|
+| 作成者 id による職務分離 | `author_email` が NULL の行（旧画面の下書き）を、作成者本人が承認できた |
+| 4 項目チェックリストと本文指紋 | 本文なしの POST で公開できた |
+| 端末情報の検査・保存前の伏せ字 | 本文がそのまま保存された |
+| `knowledge_reviews` の記録 | 承認の記録が監査ログにしか残らなかった |
+
+認可モデルと §2 の根拠の定義は変えていない。ops 経路を旧画面の経路と同じ条件へ合わせた
+（公開前の検査は `apps/api/src/lib/knowledge-publish.ts` を両経路で共有する）。
+
+- 下書きの作成はヘルプデスク相当のみ（[docs/01](01-mvp-scope.md) §4）。
+- 承認は `approver` ロールのみ。承認待ち（`pending`）だけが対象で、本文は
+  `{ contentHash, checklist: {reproducible, noSecrets, noBlame, scopeClear}, comment? }`。
+- 修正前に作られた承認待ちの行（`author_id` が NULL）は、承認時に記録済みの `author_email` から解決する。
+
+**修正前に ops 経路で承認済みになった行は、根拠に含まれないままである。** 本番データは書き換えていない。
+該当件数の確認と扱い（再承認・backfill）は所有者の判断とする。読み取りの条件は次のとおり。
+
+```sql
+SELECT count(*) FROM knowledge
+WHERE status = 'approved' AND approver_id IS NULL AND approver_email IS NOT NULL;
+```
