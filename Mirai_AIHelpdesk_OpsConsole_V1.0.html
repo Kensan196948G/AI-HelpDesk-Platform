@@ -2306,6 +2306,26 @@ try{const __b=window.__OPS_BOOT__;if(__b){
    }
    return html;
   };
+  /* PC情報の保存と削除は順番に送る（取得の直後に外しても、後着の保存で行が戻らないようにする）。 */
+  let pcQueue=Promise.resolve();
+  const pcDeviceId=function(){try{const k='aihd.device.id';let v=localStorage.getItem(k);if(!v){v=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'ops-'+Date.now();localStorage.setItem(k,v)}return v}catch(e){return 'ops-'+Date.now()}};
+  /* 同意の取り消し・「外す」: このブラウザで取得してサーバへ保存した端末情報も削除する。 */
+  const pcDiscardOnServer=function(){
+   pcQueue=pcQueue.then(function(){
+    return fetch('/api/device/browser?deviceId='+encodeURIComponent(pcDeviceId()),{method:'DELETE',credentials:'include'})
+     .then(function(r){if(!r.ok)throw new Error('discard')})
+     .catch(function(){toast('サーバの端末情報を削除できませんでした。もう一度取得してから外してください','bad','lock')});
+   });
+  };
+  ['pcConsent','pcClear'].forEach(function(name){
+   const orig=App[name];
+   App[name]=function(){
+    const fetched=!!(ui.pcDraft&&ui.pcDraft.br);
+    const result=orig.apply(App,arguments);
+    if(fetched&&!ui.pcDraft)pcDiscardOnServer();
+    return result;
+   };
+  });
   /* PC情報: ブラウザから取得した情報をサーバへも保存し、AIの切り分けに使えるようにする（P8b）。 */
   const __origPcFetch=App.pcFetch;
   App.pcFetch=function(src){
@@ -2332,12 +2352,14 @@ try{const __b=window.__OPS_BOOT__;if(__b){
     const d=ui.pcDraft;
     if(!d||!d.br)return;
     const b=d.br;
-    const devId=(function(){try{const k='aihd.device.id';let v=localStorage.getItem(k);if(!v){v=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'ops-'+Date.now();localStorage.setItem(k,v)}return v}catch(e){return 'ops-'+Date.now()}})();
+    const devId=pcDeviceId();
     const screenInfo=(function(){try{return {width:screen.width,height:screen.height,pixelRatio:window.devicePixelRatio||undefined}}catch(e){return undefined}})();
     const payload={deviceId:devId,platform:navigator.platform||undefined,os:String(b.os||'').slice(0,190),hardware:{cpuCores:b.cores||undefined,deviceMemoryGB:b.mem||undefined,screen:screenInfo,network:{online:b.online!==false,effectiveType:b.conn||undefined}},browser:{name:String(b.browser||'').slice(0,90),userAgent:String(navigator.userAgent||'').slice(0,900),languages:(navigator.languages||[]).slice(0,10)},collectedAt:new Date().toISOString()};
-    fetch('/api/device/browser',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)})
-     .then(function(r){if(!r.ok)throw new Error('device');toast('PC情報をサーバにも保存しました（AIの切り分けに使います）','ok','monitor')})
-     .catch(function(){toast('PC情報をサーバに保存できませんでした（この画面では利用できます）','bad')});
+    pcQueue=pcQueue.then(function(){
+     return fetch('/api/device/browser',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)})
+      .then(function(r){if(!r.ok)throw new Error('device');toast('PC情報をサーバにも保存しました（AIの切り分けに使います）','ok','monitor')})
+      .catch(function(){toast('PC情報をサーバに保存できませんでした（この画面では利用できます）','bad')});
+    });
    },900);
    return result;
   };

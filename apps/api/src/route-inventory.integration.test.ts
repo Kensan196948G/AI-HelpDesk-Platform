@@ -94,6 +94,10 @@ const ROUTES: Record<string, Closed | Allowed> = {
     reason: '端末エージェントの PC 情報の送信（読み取り専用の情報）',
   },
   'POST /api/device/browser': { kind: 'allowed', reason: 'ブラウザで取得した端末情報の保存' },
+  'DELETE /api/device/browser': {
+    kind: 'allowed',
+    reason: '同意の取り消し（本人のブラウザの端末情報の削除。端末は操作しない）',
+  },
   // 経路③（フォルダ一覧と共通支援セッション）。無効時は全経路が 404。
   'POST /api/folder-access/requests': { kind: 'closed', payload: {}, off: OFF_404 },
   'POST /api/folder-access/requests/:id/consent': { kind: 'closed', payload: {}, off: OFF_404 },
