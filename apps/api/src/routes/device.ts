@@ -375,6 +375,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       WHERE id = (
         SELECT dc.id FROM device_commands dc
         WHERE dc.user_email = ${email} AND dc.status = 'queued'
+          -- 緊急停止中はどの経路で積まれた指示も配らない。
+          AND NOT EXISTS (SELECT 1 FROM ops_estop WHERE id = 1 AND active)
           AND (dc.device_id IS NULL OR dc.device_id = ${deviceId})
           AND (
             EXISTS (

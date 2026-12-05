@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { clearUiRoleCache } from '../auth/ui.js';
 import { config } from '../config.js';
 import { sql } from '../db.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
@@ -29,6 +30,11 @@ let originalNodeEnv: typeof config.NODE_ENV;
 
 async function post(url: string, payload: Record<string, unknown> = {}) {
   return app.inject({ method: 'POST', url, payload });
+}
+
+/** 運用統合 UI の緊急停止（ops_estop の 1 行）。試験の後は必ず false に戻す。 */
+async function setOpsEstop(active: boolean): Promise<void> {
+  await sql`UPDATE ops_estop SET active = ${active} WHERE id = 1`;
 }
 
 async function startSession() {
@@ -906,5 +912,81 @@ describe('放置されたセッションの掃除と off の前の確認（docs/
       SELECT status FROM resolution_sessions WHERE id = ${started.session.id}
     `;
     expect(session?.status).not.toBe('expired');
+  });
+});
+
+describe('緊急停止（運用統合 UI の ops_estop）', () => {
+  const poll = () =>
+    app.inject({ method: 'GET', url: '/api/device/command', headers: AGENT_HEADERS });
+  const statusOf = async (sessionId: string, stepId: string) => {
+    const [session] = await sql<{ status: string }[]>`
+      SELECT status FROM resolution_sessions WHERE id = ${sessionId}
+    `;
+    const [command] = await sql<{ status: string }[]>`
+      SELECT status FROM device_commands WHERE step_id = ${stepId}
+    `;
+    return { session: session?.status, command: command?.status };
+  };
+
+  afterEach(async () => {
+    await setOpsEstop(false);
+    await sql`
+      DELETE FROM user_roles
+      WHERE role = 'approver' AND user_id IN (SELECT id FROM users WHERE lower(email) = ${EMAIL})
+    `;
+    clearUiRoleCache();
+  });
+
+  it('停止中は開始できず、承認済みのコマンドも端末へ配信しない。解除すると配信する', async () => {
+    const started = await startSession();
+    expect((await approveY(started)).statusCode).toBe(200);
+    await setOpsEstop(true);
+
+    expect((await poll()).statusCode).toBe(204);
+    const blocked = await post('/api/resolve/sessions', { caseId: CASE_ID, deviceId: DEVICE });
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.json().error.code).toBe('ESTOP_ACTIVE');
+
+    await setOpsEstop(false);
+    expect((await poll()).statusCode).toBe(200);
+  });
+
+  it('停止中でも本人の N は受け付ける（Y は拒否）', async () => {
+    const started = await startSession();
+    await setOpsEstop(true);
+    expect((await approveY(started)).statusCode).toBe(409);
+    const no = await post(`/api/resolve/steps/${started.step.id}/approve`, { decision: 'N' });
+    expect(no.statusCode, no.body).toBe(200);
+  });
+
+  it('停止を有効にすると進行中のセッションを終了し、未配信のコマンドを失効させる', async () => {
+    const started = await startSession();
+    expect((await approveY(started)).statusCode).toBe(200);
+    const [user] = await sql<{ id: string }[]>`
+      INSERT INTO users (email, name, role, password_hash)
+      VALUES (${EMAIL}, 'Estop Approver', 'requester', '!')
+      ON CONFLICT (lower(email)) DO UPDATE SET name = users.name
+      RETURNING id
+    `;
+    await sql`
+      INSERT INTO user_roles (user_id, role, source)
+      VALUES (${user?.id ?? ''}, 'approver', 'manual')
+      ON CONFLICT (user_id, role) DO NOTHING
+    `;
+    clearUiRoleCache();
+
+    const on = await post('/api/ops/estop', { active: true, reason: '試験' });
+    expect(on.statusCode, on.body).toBe(200);
+    expect(on.json().stoppedSessions).toBeGreaterThanOrEqual(1);
+    expect(await statusOf(started.session.id, started.step.id)).toEqual({
+      session: 'stopped',
+      command: 'expired',
+    });
+
+    // 解除しても、終了したセッションは戻らない。
+    const off = await post('/api/ops/estop', { active: false, reason: null });
+    expect(off.statusCode, off.body).toBe(200);
+    expect((await statusOf(started.session.id, started.step.id)).session).toBe('stopped');
+    expect((await poll()).statusCode).toBe(204);
   });
 });

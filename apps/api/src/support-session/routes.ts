@@ -7,6 +7,7 @@ import { sql } from '../db.js';
 import { redactPII } from '../domain/pii.js';
 import { ApiError, forbidden, notFound } from '../errors.js';
 import { loadContext, type RequestContext } from '../folder-access/service.js';
+import { assertNotOpsEstopped } from '../lib/estop.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 import type { ProposalHistoryEntry } from '../resolve/proposer.js';
@@ -661,6 +662,7 @@ async function assignRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const email = await requireAssignee(request);
       assertAcceptingNew();
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`assist-create:${email}`, 10, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', '操作が多すぎます。少し待ってください。');
       }
@@ -856,6 +858,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       const body = OperationConsentBody.parse(request.body);
       await assertRequesterBefore(id, email);
       assertAcceptingNew();
+      await assertNotOpsEstopped();
       const outcome = await sql.begin(async (tx) => {
         const locked = await lockSession(tx, id);
         if (!locked) return null;
@@ -912,6 +915,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       const body = AiConsentBody.parse(request.body);
       await assertRequesterBefore(id, email);
       assertAcceptingNew();
+      await assertNotOpsEstopped();
       const outcome = await sql.begin(async (tx) => {
         const locked = await lockSession(tx, id);
         if (!locked) return null;
@@ -994,6 +998,7 @@ async function requesterRoutes(app: FastifyInstance): Promise<void> {
       await assertRequesterBefore(id, email);
       // N は止める操作なので受け付ける。Y は新しい実行を生むので受け付けない。
       if (body.decision === 'Y') assertAcceptingNew();
+      if (body.decision === 'Y') await assertNotOpsEstopped();
       const outcome = await sql.begin(async (tx) => {
         const locked = await lockSession(tx, id);
         if (!locked) return null;
@@ -1097,6 +1102,7 @@ async function sharedRoutes(app: FastifyInstance): Promise<void> {
       const { id } = IdParams.parse(request.params);
       const view = await viewOf(id, email);
       assertAcceptingNew();
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`assist-propose:${id}`, 12, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', '操作が多すぎます。少し待ってください。');
       }

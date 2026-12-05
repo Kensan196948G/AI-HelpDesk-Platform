@@ -11,6 +11,7 @@ import { badRequest, forbidden } from '../errors.js';
 import { appendAudit } from '../lib/audit-log.js';
 import { asJsonObject } from '../lib/json.js';
 import { deviceStatus, findDevices } from '../lib/mirai-info.js';
+import { stopSessionsForEstopTx } from '../resolve/routes.js';
 
 /**
  * 運用統合 UI の DevOps・SecOps（docs/100 P5）。
@@ -209,6 +210,7 @@ export async function opsStatusRoutes(app: FastifyInstance): Promise<void> {
     }
     const body = EstopSchema.parse(request.body ?? {});
     const before = await loadEstop();
+    let stoppedSessions = 0;
     await sql.begin(async (tx) => {
       await tx`
         UPDATE ops_estop
@@ -218,14 +220,20 @@ export async function opsStatusRoutes(app: FastifyInstance): Promise<void> {
             updated_at = now()
         WHERE id = 1
       `;
+      if (body.active) stoppedSessions = await stopSessionsForEstopTx(tx, email);
       await appendAudit(tx, {
         actorId: null,
         action: body.active ? 'ops.estop.on' : 'ops.estop.off',
         targetType: 'ops_estop',
         targetId: '1',
-        detail: { email, reason: body.reason ?? null, before: before.active },
+        detail: {
+          email,
+          reason: body.reason ?? null,
+          before: before.active,
+          ...(body.active ? { stoppedSessions } : {}),
+        },
       });
     });
-    return { ok: true, estop: await loadEstop() };
+    return { ok: true, estop: await loadEstop(), stoppedSessions };
   });
 }

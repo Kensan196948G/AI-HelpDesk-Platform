@@ -943,6 +943,31 @@ describe('共通支援セッション（Mock: ヘルパー / RSP / 名簿 / PII 
       expect((await executionRows(session.id)).length).toBe(1);
     });
 
+    it('緊急停止中は配送せず、配送済みの /start と新しい提案も拒否する', async () => {
+      const session = await readySession();
+      await approveFirst(session);
+      await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+      try {
+        expect((await poll(session.token)).skillOps?.length).toBe(0);
+        const proposal = await call(ASSIGNEE, 'POST', base(session.id, '/proposals'), {});
+        expect(proposal.statusCode, proposal.body).toBe(409);
+        expect(proposal.json().error.code).toBe('ESTOP_ACTIVE');
+      } finally {
+        await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+      }
+      const op = (await poll(session.token)).skillOps?.[0] as Op;
+      expect(op).toBeDefined();
+      await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+      try {
+        const started = await start(session.token, op);
+        expect(started.statusCode, started.body).toBe(409);
+        expect(started.json()).toMatchObject({ started: false, reason: 'ESTOP_ACTIVE' });
+        expect((await executionRows(session.id))[0]?.start_nonce_consumed_at).toBeNull();
+      } finally {
+        await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+      }
+    });
+
     it('/start の nonce は 1 回だけ。再送しても実行が増えない', async () => {
       const session = await readySession();
       const { op } = await executing(session);

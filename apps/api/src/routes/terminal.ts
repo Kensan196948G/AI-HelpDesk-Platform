@@ -18,6 +18,7 @@ import {
   type CaseSnapshot,
   normalizeState,
 } from '../lib/case-handover.js';
+import { assertNotOpsEstopped } from '../lib/estop.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
 import { findEmployeeByEmail } from '../lib/mirai-info.js';
 import { nextKbNo } from '../lib/numbers.js';
@@ -270,6 +271,7 @@ export async function terminalRoutes(app: FastifyInstance): Promise<void> {
           'ターミナル操作には「操作支援」への同意が必要です。',
         );
       }
+      await assertNotOpsEstopped();
       const activeRows = await sql<TerminalSessionRow[]>`
       SELECT * FROM terminal_sessions
       WHERE handover_id = ${handover.id} AND status = 'active'
@@ -454,6 +456,7 @@ export async function terminalRoutes(app: FastifyInstance): Promise<void> {
       const found = await loadSession(id);
       if (!found) throw notFound('RSP実行セッションが見つかりません。');
       assertOperator(found, email);
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`terminal-propose:${email}`, 10, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', 'AIへの提案依頼が多すぎます。少し待ってください。');
       }

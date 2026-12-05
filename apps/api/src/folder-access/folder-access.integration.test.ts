@@ -966,6 +966,27 @@ describe('ペアリングと Windows ユーザー（Mock: RSP）', () => {
     expect(world.probeReads).toBe(reads);
   });
 
+  it('緊急停止中は端末確認を再投入せず、解除後に再開する', async () => {
+    world.probe = { status: 'failed', output: '[AGENT_BUSY]', error_code: 'AGENT_BUSY' };
+    await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    const { id, helper } = await pairedRequest();
+    const attempts = async () =>
+      (await sql`SELECT rsp_probe_attempts AS n FROM folder_access_requests WHERE id = ${id}`)[0]
+        ?.n;
+    const before = await attempts();
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      await sql`UPDATE folder_access_requests SET rsp_probe_checked_at = NULL WHERE id = ${id}`;
+      expect((await poll(helper.helperToken)).statusCode).toBe(200);
+      expect(await attempts()).toBe(before);
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+    await sql`UPDATE folder_access_requests SET rsp_probe_checked_at = NULL WHERE id = ${id}`;
+    expect((await poll(helper.helperToken)).statusCode).toBe(200);
+    expect(await attempts()).toBe(before + 1);
+  });
+
   it('AGENT_BUSY は再投入し、AGENT_NO_REPLY は自動再試行しない', async () => {
     world.probe = { status: 'failed', output: '[AGENT_BUSY]', error_code: 'AGENT_BUSY' };
     const { id, pair } = await pairedRequest();
@@ -1192,6 +1213,21 @@ describe('同意と毎操作の検証（Mock: RSP）', () => {
     expect(listed.json().error.code).toBe('CONSENT_NOT_ACTIVE');
     expect((await call(ASSIGNEE, 'GET', base(id, '/result'))).statusCode).toBe(409);
     expect((await poll(helper.helperToken)).json().ops).toEqual([]);
+  });
+
+  it('緊急停止中は一覧の投入を拒否し、投入済みの操作も配らない。解除すると配る', async () => {
+    const { id, helper } = await activeRequest();
+    expect((await call(ASSIGNEE, 'POST', base(id, '/list'), {})).statusCode).toBe(200);
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      expect((await poll(helper.helperToken)).json().ops).toEqual([]);
+      const listed = await call(ASSIGNEE, 'POST', base(id, '/list'), {});
+      expect(listed.statusCode, listed.body).toBe(409);
+      expect(listed.json().error.code).toBe('ESTOP_ACTIVE');
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+    expect((await poll(helper.helperToken)).json().ops).toHaveLength(1);
   });
 
   it.each([

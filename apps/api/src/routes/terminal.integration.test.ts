@@ -189,6 +189,46 @@ afterAll(async () => {
 });
 
 describe('RSP実行セッション API', () => {
+  it('緊急停止中はセッション開始とAI提案を拒否し、記録と終了は受け付ける', async () => {
+    const { sessionId, stepId } = await createSessionWithStep(CASE_A);
+    await sql`UPDATE ops_estop SET active = true WHERE id = 1`;
+    try {
+      const proposed = await app.inject({
+        method: 'POST',
+        url: `/api/terminal/sessions/${sessionId}/steps`,
+        payload: { intent: '停止中の提案' },
+      });
+      expect(proposed.statusCode, proposed.body).toBe(409);
+      expect(proposed.json().error.code).toBe('ESTOP_ACTIVE');
+      const recorded = await app.inject({
+        method: 'POST',
+        url: `/api/terminal/steps/${stepId}/record`,
+        payload: {
+          command: 'Get-Service Spooler',
+          output: 'Running',
+          outputSource: 'manual',
+          exitStatus: 'success',
+        },
+      });
+      expect(recorded.statusCode, recorded.body).toBe(200);
+      const closed = await app.inject({
+        method: 'POST',
+        url: `/api/terminal/sessions/${sessionId}/close`,
+        payload: { reason: 'resolved', note: '停止中の終了' },
+      });
+      expect(closed.statusCode, closed.body).toBe(200);
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/terminal/sessions',
+        payload: { caseId: CASE_A, consent: { screenShare: true, remoteControl: true } },
+      });
+      expect(created.statusCode, created.body).toBe(409);
+      expect(created.json().error.code).toBe('ESTOP_ACTIVE');
+    } finally {
+      await sql`UPDATE ops_estop SET active = false WHERE id = 1`;
+    }
+  });
+
   it('端末記録の下書き → 別の承認者が画面の一覧から承認 → 別の相談者の AI 入力に入る', async () => {
     const approver = 'terminal-kb-approver@example.com';
     const asker = 'terminal-kb-asker@example.com';

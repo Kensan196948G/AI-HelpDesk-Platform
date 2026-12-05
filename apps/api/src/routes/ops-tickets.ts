@@ -7,6 +7,7 @@ import { sql } from '../db.js';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { appendAudit } from '../lib/audit-log.js';
 import { loadClientInventory } from '../lib/device-inventory.js';
+import { assertNotOpsEstopped, ESTOP_MESSAGE } from '../lib/estop.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 
@@ -453,6 +454,8 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
       if (!['escalated', 'in_progress'].includes(row.status)) {
         throw conflict('引継ぎ後のチケットでのみリモート対応を準備できます。');
       }
+      // 再利用の場合も含めて、停止中は準備しない。
+      await assertNotOpsEstopped();
       // 端末は、チケットに保存したブラウザ端末 ID を優先し、無ければ最新の端末情報を使う。
       const pc = (row.pc_info ?? null) as { deviceId?: unknown } | null;
       let deviceId =
@@ -471,6 +474,11 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
       const reused = Boolean(sessionId);
       if (!sessionId) {
         sessionId = await sql.begin(async (tx) => {
+          // 停止の切り替えと同じ行を共有ロックし、切り替えの直後に作らない。
+          const estop = (await tx`
+            SELECT active FROM ops_estop WHERE id = 1 FOR SHARE
+          `) as unknown as { active: boolean }[];
+          if (estop[0]?.active) throw new ApiError(409, 'ESTOP_ACTIVE', ESTOP_MESSAGE);
           const rows = (await tx`
             INSERT INTO resolution_sessions (
               user_email, case_id, device_id, status, step_count, max_steps, expires_at

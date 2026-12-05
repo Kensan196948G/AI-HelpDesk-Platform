@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { sql } from '../db.js';
 import { ApiError } from '../errors.js';
 import { appendAudit } from '../lib/audit-log.js';
+import { isOpsEstopActive } from '../lib/estop.js';
 import { findEmployeeByEmail } from '../lib/mirai-info.js';
 import {
   enqueueDeviceIdentityProbe,
@@ -483,6 +484,8 @@ export async function reconcileProbe(
     probeCompletedBefore(probe.completedAt, snapshot.helper_created_at);
   let staleExhausted = false;
   if (busy || stale) {
+    // 緊急停止中は端末へ新しいコマンドを積まない。解除後の確認で再開する。
+    if (await isOpsEstopActive()) return;
     // 再投入の権利を原子的に取る。確認の時刻を未来にして、投入が終わるまで他の確認を止める。
     // 結果の参照は残すので、途中で落ちても期限が過ぎれば確認を再開できる。
     const claimed = await sql<{ id: string }[]>`

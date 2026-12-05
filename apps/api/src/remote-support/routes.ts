@@ -7,6 +7,7 @@ import { sql } from '../db.js';
 import { redactPII } from '../domain/pii.js';
 import { ApiError, notFound } from '../errors.js';
 import { appendAudit } from '../lib/audit-log.js';
+import { assertNotOpsEstopped } from '../lib/estop.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 import { ensureRspAgent, lookupRspDevices } from './rsp.js';
 
@@ -214,6 +215,7 @@ export async function remoteSupportRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const email = requireEmail(request.uiEmail);
       await requireHelpdesk(email);
+      await assertNotOpsEstopped();
       const input = LinkSchema.parse(request.body);
       const session = await findEscalatedSession(input.caseId);
 
@@ -264,6 +266,7 @@ export async function remoteSupportRoutes(app: FastifyInstance): Promise<void> {
     async (request) => {
       const email = requireEmail(request.uiEmail);
       await requireHelpdesk(email);
+      await assertNotOpsEstopped();
       if (!checkRateLimit(`remote-support-ensure:${email}`, 3, 60_000)) {
         throw new ApiError(429, 'RATE_LIMITED', '導入確認の操作が多すぎます。少し待ってください。');
       }

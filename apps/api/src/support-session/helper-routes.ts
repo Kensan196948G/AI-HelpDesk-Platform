@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { sql } from '../db.js';
 import { ApiError, notFound, unauthorized } from '../errors.js';
 import { hashToken } from '../folder-access/sign.js';
+import { isOpsEstopActive } from '../lib/estop.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 import { SkillResultBodySchema, StartBodySchema } from './contract.js';
 import {
@@ -65,6 +66,11 @@ export async function supportSessionHelperRoutes(app: FastifyInstance): Promise<
       }
       const { id } = OpParams.parse(request.params);
       const body = StartBodySchema.parse(request.body);
+      // 緊急停止中は開始させない。操作の状態は変えず、解除後に期限内なら開始できる。
+      if (await isOpsEstopActive()) {
+        reply.code(409);
+        return { ok: false, started: false, reason: 'ESTOP_ACTIVE' };
+      }
       // 失効済みのトークンでもここを通す。セッションが終わっていれば拒否を記録する（rejected_at_start。§10）。
       const outcome = await sql.begin((tx) => startExecutionTx(tx, helper.id, id, body));
       if (outcome.kind === 'missing') throw notFound('対象の操作が見つかりません。');

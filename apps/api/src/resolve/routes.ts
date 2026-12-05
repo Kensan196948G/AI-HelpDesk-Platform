@@ -7,7 +7,9 @@ import { sql } from '../db.js';
 import { stableStringify } from '../domain/audit.js';
 import { redactPII } from '../domain/pii.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
+import type { Tx } from '../folder-access/service.js';
 import { appendAudit } from '../lib/audit-log.js';
+import { assertNotOpsEstopped, isOpsEstopActive } from '../lib/estop.js';
 import { jsonbValue } from '../lib/jsonb-value.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 import { symptomStatusOf } from '../support-session/case-facts.js';
@@ -1316,8 +1318,13 @@ async function loadProposalHistory(sessionId: string): Promise<ProposalHistoryEn
   return rows.map((row) => ({ skillId: row.skill_id, params: jsonObject(row.params) }));
 }
 
-/** 緊急停止（画面の estop）を cowork 状態から読む。読めない場合は安全側で false。 */
+/** 緊急停止中か。運用統合 UI の全体停止（ops_estop）か、旧画面の本人の cowork 状態のどちらか。 */
 async function isEstopOn(email: string): Promise<boolean> {
+  return (await isOpsEstopActive()) || (await isCoworkEstopOn(email));
+}
+
+/** 旧画面の本人の緊急停止。cowork 状態を読めない場合は false。 */
+async function isCoworkEstopOn(email: string): Promise<boolean> {
   const rows = await sql<{ data: unknown }[]>`
     SELECT data FROM prototype_states
     WHERE user_email = ${email} AND name = 'cowork'
@@ -1621,6 +1628,33 @@ async function manualCloseSession(
   });
 }
 
+/**
+ * 緊急停止を有効にするときに、進行中の解決セッションを終了し、未実行の step と
+ * 未配信の端末コマンドを無効にする。解除しても戻さない。終了した件数を返す。
+ * ロック順は他の停止と同じ session → step。
+ */
+export async function stopSessionsForEstopTx(tx: Tx, actorEmail: string): Promise<number> {
+  const rows = (await tx`
+    SELECT id FROM resolution_sessions
+    WHERE status IN ('active', 'waiting_execute', 'executing', 'waiting_continue')
+    ORDER BY id
+    FOR UPDATE
+  `) as unknown as { id: string }[];
+  for (const { id } of rows) {
+    await tx`
+      UPDATE resolution_sessions SET status = 'stopped', updated_at = now() WHERE id = ${id}
+    `;
+    await cancelSessionWork(tx, id);
+    await appendResolveAudit(tx, {
+      action: 'resolution.stopped',
+      sessionId: id,
+      actorEmail,
+      detail: { reason: 'estop' },
+    });
+  }
+  return rows.length;
+}
+
 export async function resolveRoutes(app: FastifyInstance): Promise<void> {
   // 期限切れの実行を放置しない（設計 §4-3）。テストがハングしないよう unref する。
   const timeoutTimer = setInterval(() => {
@@ -1766,6 +1800,7 @@ export async function resolveRoutes(app: FastifyInstance): Promise<void> {
       const { id: stepId } = StepIdParamsSchema.parse(request.params);
       const input = AdminApproveSchema.parse(request.body);
       if (input.decision === 'Y') assertResolvePathOpen();
+      if (input.decision === 'Y') await assertNotOpsEstopped();
 
       const outcome = await sql.begin(async (tx) => {
         // ロック順は session → step に固定する（停止・スイープとのデッドロック回避）。
@@ -2031,7 +2066,10 @@ export async function resolveRoutes(app: FastifyInstance): Promise<void> {
       const { id: stepId } = StepIdParamsSchema.parse(request.params);
       const input = ApproveSchema.parse(request.body);
       if (input.decision === 'Y') assertResolvePathOpen();
-      if (await isEstopOn(email)) {
+      // 全体の停止中でも本人の N は受け付ける。旧画面の本人の停止は従来どおり両方を拒否する。
+      const estopped =
+        input.decision === 'Y' ? await isEstopOn(email) : await isCoworkEstopOn(email);
+      if (estopped) {
         throw new ApiError(409, 'ESTOP_ACTIVE', '緊急停止中です。解除してからやり直してください。');
       }
 

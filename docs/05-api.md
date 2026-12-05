@@ -195,6 +195,26 @@ AI は Skill ID とパラメータだけを提案し、コマンド文字列は�
   `STEP_NOT_CONTINUABLE` / `STEP_LIMIT` / `SKILL_NOT_ALLOWED` / `PARAM_INVALID` / `NO_SKILL` / `RATE_LIMITED`。
 - 上限: 最大 6 ステップ・30 分・同一 Skill+params の再実行禁止。失敗は安全側で `escalated`。
 
+### 緊急停止（`POST /api/ops/estop`）
+
+承認者・監査担当だけが `{active, reason}` で切り替える。応答は `{ok, estop, stoppedSessions}`。
+有効にすると、進行中の解決セッション（`active` / `waiting_execute` / `executing` / `waiting_continue`）を
+`stopped` にし、未実行の step を取り消し、未配信の端末コマンドを失効させる。解除しても戻さない。
+引継ぎ後（`escalated`）のセッションは変えない。
+
+停止中は次を 409 `ESTOP_ACTIVE` で拒否する。
+
+- 解決セッションの開始・承認・管理者承認の Y・解決の記録
+- `/api/ops/tickets/:id/remote-session`、`/api/remote-support/link`、`/api/remote-support/ensure`
+- RSP実行セッションの開始・AI提案（`/api/terminal/sessions`、`/:id/steps`）。記録・終了・報告は止めない
+- フォルダー参照の依頼作成・一覧要求・登録コード発行・ペアリング・同意
+- 支援セッションの作成・操作と AI 入力の同意・提案の作成・提案の Y
+
+停止中は端末への指示を配らず、フォルダー参照の端末確認も再投入しない（`/api/device/command` は 204、フォルダー参照と支援セッションの
+ポーリングは指示なし、配信済み操作の開始は 409 `{started:false, reason:'ESTOP_ACTIVE'}`）。
+結果の受付、停止・終了・取り消し、N の回答、参照は止めない（旧画面の本人の緊急停止は、従来どおり承認の N も拒否する）。
+外部の遠隔操作ツール（RSP / MeshCentral）で開始済みの接続は切断できない。
+
 ## 6-5. RSP実行セッション（2026-10-26 追加）
 
 設計: [35-terminal-session.md](35-terminal-session.md)。すべて Access 認証（`authenticateUi`）。
