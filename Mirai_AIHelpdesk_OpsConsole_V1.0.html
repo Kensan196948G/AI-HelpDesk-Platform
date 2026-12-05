@@ -2308,7 +2308,13 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   };
   /* PC情報の保存と削除は順番に送る（取得の直後に外しても、後着の保存で行が戻らないようにする）。 */
   let pcQueue=Promise.resolve();
-  const pcDeviceId=function(){try{const k='aihd.device.id';let v=localStorage.getItem(k);if(!v){v=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'ops-'+Date.now();localStorage.setItem(k,v)}return v}catch(e){return 'ops-'+Date.now()}};
+  let pcDeviceIdCache='';
+  const pcDeviceId=function(){
+   if(pcDeviceIdCache)return pcDeviceIdCache;
+   const fresh=function(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():'ops-'+Date.now()};
+   try{const k='aihd.device.id';let v=localStorage.getItem(k);if(!v){v=fresh();localStorage.setItem(k,v)}pcDeviceIdCache=v}catch(e){pcDeviceIdCache='ops-'+Date.now()}
+   return pcDeviceIdCache;
+  };
   /* 同意の取り消し・「外す」: このブラウザで取得してサーバへ保存した端末情報も削除する。 */
   const pcDiscardOnServer=function(){
    pcQueue=pcQueue.then(function(){
@@ -2346,12 +2352,10 @@ try{const __b=window.__OPS_BOOT__;if(__b){
      .catch(function(){toast('資産管理DBに接続できませんでした','bad')});
     return;
    }
-   const result=__origPcFetch.call(App,src);
-   if(src!=='browser')return result;
-   setTimeout(function(){
-    const d=ui.pcDraft;
-    if(!d||!d.br)return;
-    const b=d.br;
+   return __origPcFetch.call(App,src);
+  };
+  /* ブラウザ実測の保存: 原本は取得が終わると下書きを作って pcRefresh を呼ぶ。そこで 1 回だけ送る。 */
+  const pcSend=function(b){
     const devId=pcDeviceId();
     const screenInfo=(function(){try{return {width:screen.width,height:screen.height,pixelRatio:window.devicePixelRatio||undefined}}catch(e){return undefined}})();
     const payload={deviceId:devId,platform:navigator.platform||undefined,os:String(b.os||'').slice(0,190),hardware:{cpuCores:b.cores||undefined,deviceMemoryGB:b.mem||undefined,screen:screenInfo,network:{online:b.online!==false,effectiveType:b.conn||undefined}},browser:{name:String(b.browser||'').slice(0,90),userAgent:String(navigator.userAgent||'').slice(0,900),languages:(navigator.languages||[]).slice(0,10)},collectedAt:new Date().toISOString()};
@@ -2360,8 +2364,19 @@ try{const __b=window.__OPS_BOOT__;if(__b){
       .then(function(r){if(!r.ok)throw new Error('device');toast('PC情報をサーバにも保存しました（AIの切り分けに使います）','ok','monitor')})
       .catch(function(){toast('PC情報をサーバに保存できませんでした（この画面では利用できます）','bad')});
     });
-   },900);
-   return result;
+  };
+  let pcSeenBr=null;
+  const __origPcRefresh=App.pcRefresh;
+  App.pcRefresh=function(){
+   const br=ui.pcDraft&&ui.pcDraft.br;
+   if(br&&br!==pcSeenBr){
+    pcSeenBr=br;
+    const ok=$('#pc_ok');
+    /* 取得中に同意を外した場合は、下書きに残さず保存もしない（原本は同意ありで作り直す）。 */
+    if(!ok||!ok.checked){ui.pcDraft=null;toast('同意が取り消されたため、取得済みのPC情報を破棄しました','','lock')}
+    else pcSend(br);
+   }
+   return __origPcRefresh.apply(App,arguments);
   };
   /* システム設定: 既定値のままローカルに閉じず、サーバの 1 行へ保存する（P6）。 */
   const __origSaveSettings=App.saveSettings;
