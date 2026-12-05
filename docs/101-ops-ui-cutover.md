@@ -94,6 +94,8 @@ bash "$MAIN/scripts/deploy-release.sh" \
 ```
 
 - `--seed` は**渡さない**（本番データを入れない）。
+- 2026-12-05 以降、`deploy-release.sh` は切替前に未適用の migration を確認し、あれば `current` を変えずに停止する
+  （`scripts/check-migrations.mjs`。読み取りのみ）。そのため `--env-file` の `DATABASE_URL` は常に必須。
 - `--unit-template` 使用時は `--env-file` に `DATABASE_URL` / `SESSION_SECRET` が必須（PR #169 のガード）。
 - 秘密値は argv・ログ・証跡に出さない（runbook §0-1）。
 

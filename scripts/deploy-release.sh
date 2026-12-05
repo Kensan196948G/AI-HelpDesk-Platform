@@ -78,12 +78,10 @@ if [ -n "$UNIT_TEMPLATE" ]; then
     || fail 'env file passed with --unit-template lacks SESSION_SECRET; pass the real EnvironmentFile'
 fi
 
-# --migrate / --seed は DB へ接続するため、env file に DATABASE_URL が必須。
-# --unit-template を付けない呼び出し（Staging など）でも、build 前に落とす。
-if [ "$DO_MIGRATE" = 1 ] || [ "$DO_SEED" = 1 ]; then
-  grep -q '^DATABASE_URL=' "$ENV_FILE" \
-    || fail 'env file passed with --migrate/--seed lacks DATABASE_URL; pass the service EnvironmentFile'
-fi
+# 切替前の migration 確認（と --migrate / --seed）は DB へ接続するため、env file に
+# DATABASE_URL が必須。build 前に落とす。
+grep -q '^DATABASE_URL=' "$ENV_FILE" \
+  || fail 'env file lacks DATABASE_URL; pass the service EnvironmentFile'
 
 mkdir -p "$ROOT/releases" "$ROOT/state"
 ROOT=$(realpath -- "$ROOT")
@@ -148,6 +146,23 @@ build_release() {
   # 読み取り専用化した後でも manifest を再検証できること（退行防止）。
   node "$RELEASE_DIR/scripts/dist-manifest.mjs" --verify \
     --manifest "$RELEASE_DIR/dist-manifest.json" --commit "$REF" >&2
+}
+
+# ---- 1b. 未適用の migration があれば切り替えない ----
+# health は db=ok と commit しか見ないため、付け忘れはここで止める。
+# 確認スクリプトを持たない古い commit の再配備は対象外（DB が新しい分には動く）。
+verify_migrations() {
+  local checker="$RELEASE_DIR/scripts/check-migrations.mjs"
+  if [ ! -f "$checker" ]; then
+    note 'migrate-check: skipped (this commit has no check script)'
+    return 0
+  fi
+  if node "$RELEASE_DIR/scripts/run-with-env-file.mjs" "$ENV_FILE" -- node "$checker" >&2; then
+    return 0
+  fi
+  chmod -R u+w -- "$RELEASE_DIR"
+  rm -rf -- "$RELEASE_DIR"
+  fail 'migration check failed; current release is unchanged. rerun with --migrate'
 }
 
 # ---- 2. 切り替えと health ----
@@ -229,6 +244,10 @@ if [ -d "$RELEASE_DIR" ]; then
   fi
 else
   build_release
+fi
+
+if [ "$DRY_RUN" != 1 ]; then
+  verify_migrations
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
