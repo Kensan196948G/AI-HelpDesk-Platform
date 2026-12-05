@@ -204,4 +204,57 @@ describe('改訂の下書き', () => {
     expect((await save(draft.id, 'draft', target.id)).statusCode).toBe(200);
     await expect(assertNotRevisionDraft(sql, draft.id)).rejects.toMatchObject({ statusCode: 409 });
   });
+
+  it('保存し直しても基準の版は進まず、差戻し後の保存で進む', async () => {
+    const target = await approvedTarget();
+    const draft = await ownDraft();
+    expect((await save(draft.id, 'draft', target.id)).statusCode).toBe(200);
+    const other = await submittedRevision(target.id);
+    expect((await approve(other.id, other.ui.contentHash, target.id)).statusCode).toBe(200);
+    const base = async () => {
+      const [row] = await sql<{ base_version: number }[]>`
+        SELECT base_version FROM knowledge_revisions WHERE draft_id = ${draft.id}
+      `;
+      return row?.base_version;
+    };
+    expect((await save(draft.id, 'draft', target.id)).statusCode).toBe(200);
+    expect(await base()).toBe(1);
+    await sql`UPDATE knowledge SET status = 'rejected' WHERE id = ${draft.id}`;
+    expect((await save(draft.id, 'draft', target.id)).statusCode).toBe(200);
+    expect(await base()).toBe(2);
+  });
+
+  it('旧画面の ui-sync は改訂の下書きを扱わず、承認待ち一覧にも出さない', async () => {
+    const target = await approvedTarget();
+    const draft = await ownDraft();
+    const clientRef = `ops-rev-${random()}`;
+    await sql`UPDATE knowledge SET client_ref = ${clientRef} WHERE id = ${draft.id}`;
+    const pendingIds = async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/knowledge/pending' });
+      expect(res.statusCode).toBe(200);
+      return (res.json() as { items: { id: string }[] }).items.map((item) => item.id);
+    };
+    expect(await pendingIds()).toContain(draft.id);
+    expect((await save(draft.id, 'pending', target.id)).statusCode).toBe(200);
+    expect(await pendingIds()).not.toContain(draft.id);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/knowledge/ui-sync',
+      payload: {
+        clientRef,
+        status: 'pending',
+        title: `${MARK} 旧画面`,
+        symptom: '症状',
+        cause: '原因',
+        steps: '手順',
+        keywords: [TERM],
+      },
+    });
+    expect(res.statusCode).toBe(409);
+    const [row] = await sql<
+      { title: string }[]
+    >`SELECT title FROM knowledge WHERE id = ${draft.id}`;
+    expect(row?.title).toBe(`${MARK} 新版`);
+  });
 });

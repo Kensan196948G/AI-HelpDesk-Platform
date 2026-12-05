@@ -45,11 +45,16 @@ async function lockTarget(tx: Tx, targetId: string) {
   return target;
 }
 
-/** 下書きの保存で改訂対象を指定（null は新規ナレッジに戻す）。呼び出し側が下書きをロックする。 */
+/**
+ * 下書きの保存で改訂対象を指定（null は新規ナレッジに戻す）。呼び出し側が下書きをロックする。
+ * 基準の版は、対象を指定したときのまま保つ。保存のたびに進めると、その間に公開された改訂を
+ * 気づかずに上書きする。差戻し後の保存（refreshBase）だけは、確認し直したものとして進める。
+ */
 export async function setRevisionTarget(
   tx: Tx,
   draftId: string,
   targetId: string | null,
+  refreshBase: boolean,
 ): Promise<void> {
   if (!targetId) {
     await tx`DELETE FROM knowledge_revisions WHERE draft_id = ${draftId} AND applied_at IS NULL`;
@@ -61,7 +66,12 @@ export async function setRevisionTarget(
     INSERT INTO knowledge_revisions (draft_id, target_id, base_version)
     VALUES (${draftId}, ${targetId}, ${target.version})
     ON CONFLICT (draft_id) DO UPDATE
-      SET target_id = EXCLUDED.target_id, base_version = EXCLUDED.base_version
+      SET target_id = EXCLUDED.target_id,
+          base_version = CASE
+            WHEN ${refreshBase} OR knowledge_revisions.target_id <> EXCLUDED.target_id
+            THEN EXCLUDED.base_version
+            ELSE knowledge_revisions.base_version
+          END
   `;
 }
 
@@ -105,6 +115,11 @@ export async function applyRevision(
     authorEmail: target.author_email,
     approverEmail: target.approver_email,
     approvedAt: target.approved_at,
+    authorId: target.author_id,
+    approverId: target.approver_id,
+    symptomTags: target.symptom_tags ?? null,
+    sourceHandoverId: target.source_handover_id ?? null,
+    sourceCaseRef: target.source_case_ref ?? null,
   };
   await tx`
     UPDATE knowledge

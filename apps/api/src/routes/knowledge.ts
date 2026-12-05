@@ -203,6 +203,8 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
       LEFT JOIN users u ON u.id = k.author_id
       WHERE k.client_ref IS NOT NULL
         AND k.status IN ${sql(statuses)}
+        -- 改訂の下書きは旧画面で扱えない（別の番号で公開されてしまう）。
+        AND NOT EXISTS (SELECT 1 FROM knowledge_revisions r WHERE r.draft_id = k.id)
       ORDER BY k.created_at DESC
       LIMIT 50
     `;
@@ -373,6 +375,7 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
       if (!locked || locked.status !== 'pending') {
         throw conflict('承認待ちのナレッジではありません。');
       }
+      await assertNotRevisionDraft(tx, id);
       const lockedHash = knowledgeContentHash(locked);
       if (input.decision === 'approved') {
         if (lockedHash !== input.contentHash) throw contentChanged();
@@ -598,6 +601,9 @@ export async function knowledgeRoutes(app: FastifyInstance): Promise<void> {
             detail: { kbNo, clientRef: newClientRef, via: 'ui', actorEmail: email },
           });
         }
+        // 行をロックしてから確かめる（確認の後に改訂対象が指定されないように）。
+        await lockKnowledge(tx, id);
+        await assertNotRevisionDraft(tx, id);
 
         if (!lockContent) {
           // 確認の後に公開された行は書き換えない。

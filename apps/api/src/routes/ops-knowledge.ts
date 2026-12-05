@@ -436,7 +436,9 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
           throw conflict('承認待ち・公開済みのナレッジは更新できません。');
         }
         assertNotApplied(await findRevision(tx, id));
-        if (input.targetId !== undefined) await setRevisionTarget(tx, id, input.targetId);
+        if (input.targetId !== undefined) {
+          await setRevisionTarget(tx, id, input.targetId, row.status === 'rejected');
+        }
         await tx`
           UPDATE knowledge
           SET title = ${content.title},
@@ -569,7 +571,7 @@ export async function opsKnowledgeRoutes(app: FastifyInstance): Promise<void> {
             knowledge_id, reviewer_id, decision, comment, checklist,
             content_hash, reviewed_version, published_version
           )
-          VALUES (${published.id}, ${approverId}, 'approved', ${input.comment},
+          VALUES (${row.id}, ${approverId}, 'approved', ${input.comment},
             ${jsonbValue(input.checklist)}, ${hash}, ${row.version}, ${publishedVersion})
         `;
         // ⑦ AI・Skills 反映: カテゴリの Skill を 1 つ進め、反映ログを残す（外部呼び出しなし）。
