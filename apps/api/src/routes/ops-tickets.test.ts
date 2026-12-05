@@ -91,6 +91,42 @@ describe('受付チケット API', () => {
     expect(ticket?.aiLog.filter((m) => m.text.includes('人間の担当者へ引継ぎ'))).toHaveLength(1);
   });
 
+  it.each(['claim', 'resolve'] as const)(
+    '担当者の %s の後に遅れて届く引継ぎは、状態を戻さない',
+    async (action) => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/ops/tickets',
+        payload: { subject: `${MARK} 遅延引継ぎ ${action}`, body: '合成データ' },
+      });
+      const { serverId } = (created.json() as { ticket: { serverId: string } }).ticket;
+      const advanced = await app.inject({
+        method: 'POST',
+        url: `/api/ops/tickets/${serverId}/${action}`,
+        payload: action === 'claim' ? {} : { cause: '原因', steps: ['対処'] },
+      });
+      expect(advanced.statusCode).toBe(200);
+      const status = action === 'claim' ? 'in_progress' : 'resolved';
+
+      const late = await app.inject({
+        method: 'PATCH',
+        url: `/api/ops/tickets/${serverId}`,
+        payload: { status: 'escalated', note: '遅れた自動引継ぎ' },
+      });
+      expect(late.statusCode).toBe(200);
+      expect((late.json() as { ticket: { status: string } }).ticket.status).toBe(status);
+
+      const list = await app.inject({ method: 'GET', url: '/api/ops/tickets' });
+      const saved = (
+        list.json() as {
+          tickets: { serverId: string; status: string; aiLog: { text: string }[] }[];
+        }
+      ).tickets.find((t) => t.serverId === serverId);
+      expect(saved?.status).toBe(status);
+      expect(saved?.aiLog.some((m) => m.text.includes('遅れた自動引継ぎ'))).toBe(false);
+    },
+  );
+
   it('一覧に自分の受付が並ぶ', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/ops/tickets' });
     expect(response.statusCode).toBe(200);

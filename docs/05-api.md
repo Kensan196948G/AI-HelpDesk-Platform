@@ -96,6 +96,8 @@
 
 受付 `POST /api/ops/tickets` は任意の `security`（真偽値）を受け付ける。true のときサーバは分類を `security`、信号を赤、状態を引継ぎ済み（`escalatedAt` を記録）にし、引継ぎの記録を会話へ残す（その後の `PATCH` による引継ぎは会話の行を重ねない）。サーバは語の判定をせず、画面の申告に従う。この受付では画面は AI を呼ばない。引継ぎ後の追加質問（`POST /api/ops/tickets/:id/ask`）は件名と本文を使って AI を呼ぶ。
 
+`PATCH /api/ops/tickets/:id` の `status: "escalated"` は、チケットが対応中・解決済み・完了なら状態を変えずに 200 と現在のチケットを返し、監査に `ignored` を残す（画面の自動引継ぎが遅れて届いても担当者の対応を戻さない）。
+
 ## 5. 監査
 
 | Method | Path | 権限 | 説明 |

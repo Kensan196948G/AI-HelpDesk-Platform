@@ -565,6 +565,31 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
         throw forbidden('利用者が変更できるのは「引継ぎ」までです。');
       }
       await sql.begin(async (tx) => {
+        // 行をロックして現在の状態を読む。同時の claim / resolve を追い越さない。
+        const locked = (await tx`
+          SELECT status FROM ops_tickets WHERE id = ${row.id} FOR UPDATE
+        `) as unknown as { status: string }[];
+        const current = locked[0]?.status ?? row.status;
+        // 画面の自動引継ぎは遅れて届くことがある。担当者の対応開始以降は状態を戻さず、監査にだけ残す。
+        if (
+          body.status === 'escalated' &&
+          ['in_progress', 'resolved', 'closed'].includes(current)
+        ) {
+          await appendAudit(tx, {
+            actorId: null,
+            action: 'ops.ticket.status',
+            targetType: 'ops_ticket',
+            targetId: row.tkt_no,
+            detail: {
+              email,
+              from: current,
+              to: current,
+              ignored: body.status,
+              note: body.note ?? null,
+            },
+          });
+          return;
+        }
         await tx`
           UPDATE ops_tickets
           SET status = ${body.status},
@@ -578,10 +603,10 @@ export async function opsTicketRoutes(app: FastifyInstance): Promise<void> {
           action: 'ops.ticket.status',
           targetType: 'ops_ticket',
           targetId: row.tkt_no,
-          detail: { email, from: row.status, to: body.status, note: body.note ?? null },
+          detail: { email, from: current, to: body.status, note: body.note ?? null },
         });
         // セキュリティ事象は受付で引継ぎを記録済みなので、画面の強制引継ぎで同じ行を重ねない。
-        const recordedAtIntake = row.status === 'escalated' && row.category === 'security';
+        const recordedAtIntake = current === 'escalated' && row.category === 'security';
         if (body.status === 'escalated' && !recordedAtIntake) {
           await appendMessage(
             tx,

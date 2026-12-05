@@ -2273,7 +2273,14 @@ try{const __b=window.__OPS_BOOT__;if(__b){
   window.__OPS_ESCALATE__=function(t,reason){
    if(!t||!t.serverId)return;
    fetch('/api/ops/tickets/'+encodeURIComponent(t.serverId),{method:'PATCH',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({status:'escalated',note:String(reason||'').slice(0,200)})})
-    .then(function(r){if(!r.ok)throw new Error('escalate')})
+    .then(function(r){if(!r.ok)throw new Error('escalate');return r.json()})
+    .then(function(d){
+     /* 担当者が先に対応を始めていた場合、サーバは状態を戻さない。画面もサーバの状態に合わせる。 */
+     const s=d&&d.ticket;if(!s||s.status==='escalated')return;
+     t.status=s.status;t.assignee=s.assignee||t.assignee;t.startedAt=s.startedAt||t.startedAt;
+     if(s.resolution){t.resolution=s.resolution;t.resolvedAt=t.resolvedAt||now()}
+     save();render();
+    })
     .catch(function(){toast('引継ぎをサーバに保存できませんでした。担当者に直接連絡してください','bad')});
   };
   /* ③ 担当開始: サーバで claim してから画面を更新する（P3）。 */
